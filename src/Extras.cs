@@ -4,9 +4,9 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
-using static GlassShell.Native;
+using static SpaceDesk.Native;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>Простой калькулятор для быстрого поиска: + - * / ^ %, скобки, sqrt, sin, cos, tan, ln, log, abs, pi, e.</summary>
 internal static class Calculator

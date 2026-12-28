@@ -10,9 +10,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
-using static GlassShell.Native;
+using static SpaceDesk.Native;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>
 /// Заставка: фотографии из выбранной папки на весь экран, без полей. Включается после заданного времени без ввода,

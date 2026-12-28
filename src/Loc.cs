@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>
 /// Языки интерфейса: украинский и английский. В коде строки записаны по-русски и служат ключами;

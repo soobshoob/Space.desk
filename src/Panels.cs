@@ -6,9 +6,9 @@ using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
-using static GlassShell.Native;
+using static SpaceDesk.Native;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>Общая настройка окон-панелей: без рамки, поверх остальных, не в Alt+Tab.</summary>
 internal static class PanelWindow

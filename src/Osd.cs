@@ -2,9 +2,9 @@ using System;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using static GlassShell.Native;
+using static SpaceDesk.Native;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>
 /// Следит за громкостью, звуком «без звука», яркостью и клавишами Caps / Num / Scroll Lock.

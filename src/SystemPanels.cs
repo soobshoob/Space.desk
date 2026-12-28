@@ -10,9 +10,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Devices.Radios;
 using Windows.Devices.WiFi;
-using static GlassShell.Native;
+using static SpaceDesk.Native;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 // ---------- звук ----------
 

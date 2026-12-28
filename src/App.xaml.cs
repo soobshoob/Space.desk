@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.UI.Xaml;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 public partial class App : Application
 {
@@ -202,8 +202,8 @@ public partial class App : Application
             foreach (var (name, window) in AllWindows().ToList())
             {
                 IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
-                if (hwnd == IntPtr.Zero || !GlassShell.Native.IsIconic(hwnd)) continue;
-                GlassShell.Native.ShowWindow(hwnd, 4 /* SW_SHOWNOACTIVATE: вернуть прежние место и размер, не забирая ввод */);
+                if (hwnd == IntPtr.Zero || !SpaceDesk.Native.IsIconic(hwnd)) continue;
+                SpaceDesk.Native.ShowWindow(hwnd, 4 /* SW_SHOWNOACTIVATE: вернуть прежние место и размер, не забирая ввод */);
                 // Всплывающая панель, которая сейчас закрыта, остаётся спрятанной.
                 if (window is GlassPopup popup && !popup.IsOpen) window.AppWindow.Hide();
                 if ((DateTime.Now - _unfoldLogged).TotalSeconds > 5) { _unfoldLogged = DateTime.Now; Log.Write("Окна: «" + name + "» было свёрнуто другой программой — возвращено"); }

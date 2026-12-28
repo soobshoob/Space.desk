@@ -15,11 +15,13 @@ goto loop
 del build.go
 echo [%time%] Сборка...
 taskkill /im Space.desk.exe /f >nul 2>&1
-taskkill /im GlassShell.exe /f >nul 2>&1
+if exist src\GlassShell.csproj del src\GlassShell.csproj
+if exist rename-project.ps1 del rename-project.ps1
+if exist rename.status del rename.status
 timeout /t 1 /nobreak >nul
 pushd src
 set BUILDOK=0
-dotnet build -c Release -p:Platform=x64 -nologo -clp:NoSummary;ErrorsOnly > "..\build-out.log" 2>&1 && set BUILDOK=1
+dotnet build Space.desk.csproj -c Release -p:Platform=x64 -nologo -clp:NoSummary;ErrorsOnly > "..\build-out.log" 2>&1 && set BUILDOK=1
 if "%BUILDOK%"=="0" (
   popd
   echo FAIL %date% %time%> build.status

@@ -9,9 +9,9 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using static GlassShell.Native;
+using static SpaceDesk.Native;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>Погода для центрального поля. Данные — открытая служба Open-Meteo, ключ не нужен.</summary>
 internal static class Weather

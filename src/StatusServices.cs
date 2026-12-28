@@ -8,7 +8,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>Состояние одного ИИ-агента, работающего на этом компьютере.</summary>
 internal sealed class AgentInfo

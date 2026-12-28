@@ -1,5 +1,5 @@
 <Window
-    x:Class="GlassShell.TopBarWindow"
+    x:Class="SpaceDesk.TopBarWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid x:Name="Outer">

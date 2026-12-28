@@ -9,7 +9,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>Один значок программы в области уведомлений.</summary>
 internal sealed class TrayIcon

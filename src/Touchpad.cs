@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using static GlassShell.Native;
+using static SpaceDesk.Native;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>
 /// Жест тачпада «двумя пальцами вверх по рабочему столу». Прокрутка тачпада до перехвата мыши не доходит,

@@ -2,9 +2,9 @@ using System;
 using System.IO;
 using System.Text.Json;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
-/// <summary>Настройки оболочки. Файл: %LocalAppData%\GlassShell\settings.json</summary>
+/// <summary>Настройки оболочки. Файл: %LocalAppData%\Space.desk\settings.json</summary>
 public sealed class Settings
 {
     public string TopTheme { get; set; } = "match";   // auto (контраст с фоном) | match (как фон) | light | dark

@@ -10,7 +10,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.UI;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>Мелкие строительные блоки интерфейса в одном стиле.</summary>
 internal static class Ui

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>
 /// Поиск файлов через программу Everything (voidtools), если она запущена: тот же мгновенный поиск по всем дискам.

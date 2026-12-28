@@ -6,9 +6,9 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
-using static GlassShell.Native;
+using static SpaceDesk.Native;
 
-namespace GlassShell;
+namespace SpaceDesk;
 
 /// <summary>
 /// Глобальные клавиши: Alt + Пробел — быстрый поиск, одиночное нажатие Win — «Пуск» оболочки.
