@@ -616,9 +616,11 @@ internal sealed class ToastPopup : GlassPopup
         head.Children.Add(names);
         panel.Children.Add(head);
 
-        Button on = Ui.Pill(L.T("Показывать"), ToastMode.On, dark, () => { ToastMode.Set("on"); Build(dark); });
-        on.HorizontalAlignment = HorizontalAlignment.Stretch;
-        panel.Children.Add(on);
+        // Одна кнопка на оба случая: всё включено — выключает сразу и без срока, иначе — включает обратно.
+        bool shown = ToastMode.On;
+        Button main = Ui.Pill(shown ? L.T("Отключить уведомления") : L.T("Включить уведомления"), !shown, dark, () => { ToastMode.Set(shown ? "off" : "on"); Build(dark); });
+        main.HorizontalAlignment = HorizontalAlignment.Stretch;
+        panel.Children.Add(main);
 
         Section(panel, "dnd", L.T("Не беспокоить"), L.T("Карточек не будет, потом придёт сводка пропущенного."), dark);
         Section(panel, "off", L.T("Выключить"), L.T("Оболочка их не показывает и не считает."), dark);
