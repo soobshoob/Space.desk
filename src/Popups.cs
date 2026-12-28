@@ -210,7 +210,20 @@ internal sealed class CaffeinePopup : GlassPopup
         note.TextWrapping = TextWrapping.Wrap;
         panel.Children.Add(note);
 
-        Present(panel, 310, 230, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
+        // Та же настройка, что на вкладке «Заставка»: здесь её удобно переключить на ходу. Без заставки не действует.
+        panel.Children.Add(Ui.Divider());
+        var lockText = Ui.Text(L.T("Блокировать компьютер после заставки"), 14);
+        lockText.TextWrapping = TextWrapping.Wrap;
+        var saverLock = new CheckBox { Content = lockText, IsChecked = App.Settings.SaverLock, IsEnabled = App.Settings.SaverOn };
+        saverLock.Click += (_, _) =>
+        {
+            App.Settings.SaverLock = saverLock.IsChecked == true;
+            App.Settings.Save();
+        };
+        if (!App.Settings.SaverOn) lockText.Opacity = 0.45;
+        panel.Children.Add(saverLock);
+
+        Present(panel, 310, 280, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
     }
 }
 
