@@ -728,6 +728,7 @@ internal static class SearchService
         string root = Path.GetPathRoot(path) ?? "";
         if (root.Length > 0 && !string.Equals(root.TrimEnd('\\'), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             menu.Add(("\uEDA2", L.T("Открыть корневую папку") + " (" + root + ")", () => Launcher.OpenFolder(root)));
+        if (!isDir && ext is ".exe" or ".lnk") menu.Add(("\uE718", L.T("Закрепить в «Пуске»"), () => Osd.Note(Path.GetFileNameWithoutExtension(path), StartPins.AddFile(path) ? L.T("закреплено") : L.T("уже закреплено"))));
         menu.Add(("\uE8C8", L.T("Копировать путь"), () => Launcher.CopyText(path)));
         menu.Add(("\uE946", L.T("Свойства"), () => Launcher.Properties(path)));
         return menu;
@@ -886,6 +887,7 @@ internal static class SearchService
                     ("\uE8E5", L.T("Открыть"), () => Apps.Launch(app)),
                     ("\uE7EF", L.T("Запуск от имени администратора"), () => Launcher.OpenAsAdmin(app.Parsing)),
                     ("\uE838", L.T("Открыть расположение"), () => { string? place = Apps.LocationOf(app); if (place != null) Launcher.Reveal(place); }),
+                    ("\uE718", L.T("Закрепить в «Пуске»"), () => Osd.Note(app.Name, StartPins.AddApp(app) ? L.T("закреплено") : L.T("уже закреплено"))),
                     ("\uE8C8", L.T("Копировать путь"), () => { string? place = Apps.LocationOf(app); if (place != null) Launcher.CopyText(place); }),
                     ("\uE946", L.T("Свойства"), () => { string? place = Apps.LocationOf(app); if (place != null) Launcher.Properties(place); }),
                 },

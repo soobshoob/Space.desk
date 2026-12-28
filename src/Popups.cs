@@ -1253,7 +1253,13 @@ internal sealed class LaunchpadPopup : GlassPopup
         for (int i = 0; i < PageSize && start + i < _shown.Count; i++)
         {
             AppEntry app = _shown[start + i];
-            Button tile = Ui.AppTile(app.Name, app.Parsing, 88, 156, () => { HidePopup(); Apps.Launch(app); });
+            Button tile = Ui.AppTile(app.Name, app.Parsing, 88, 156, () => { HidePopup(); Apps.Launch(app); }, null,
+                () => StartPins.Find(app) != null ? L.T("Открепить") : L.T("Закрепить в «Пуске»"),
+                () =>
+                {
+                    if (StartPins.Find(app) is { } pin) { StartPins.Remove(pin); Osd.Note(app.Name, L.T("откреплено")); }
+                    else Osd.Note(app.Name, StartPins.AddApp(app) ? L.T("закреплено") : L.T("уже закреплено"));
+                });
             tile.HorizontalAlignment = HorizontalAlignment.Center;
             Grid.SetColumn(tile, i % _cols);
             Grid.SetRow(tile, i / _cols);
@@ -1320,7 +1326,7 @@ internal sealed class StartPopup : GlassPopup
         _panel.Children.Add(_home);
 
         // Закреплённые
-        List<PinnedApp> pinned = App.Settings.Pinned.Take(8).ToList();
+        List<PinnedApp> pinned = App.Settings.Pinned.Take(12).ToList();
         if (pinned.Count > 0)
         {
             _home.Children.Add(Section(L.T("Закреплённые")));
@@ -1329,7 +1335,7 @@ internal sealed class StartPopup : GlassPopup
             {
                 Button? tile = null;
                 tile = Ui.AppTile(app.Name, app.Icon, 40, 78, () => { HidePopup(); Launcher.OpenLaunchString(app.Launch); },
-                    null, L.T("Открепить"), () =>
+                    null, () => L.T("Открепить"), () =>
                     {
                         App.Settings.Pinned.RemoveAll(p => p.Key == app.Key);
                         App.Settings.Save();

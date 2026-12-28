@@ -111,6 +111,9 @@ internal static class Osd
         else Show(new OsdState { Kind = "brightness", Value = value, On = true });
     }
 
+    /// <summary>Короткое подтверждение под верхней полосой. Вызывать из потока интерфейса.</summary>
+    public static void Note(string title, string text) => Show(new OsdState { Kind = "note", Title = title, Text = text, On = true });
+
     private static void Show(OsdState state)
     {
         if (App.TopBar == null) return;
@@ -122,6 +125,7 @@ internal static class Osd
 internal sealed class OsdState
 {
     public string Kind = "";
+    public string Title = "", Text = "";
     public int Value, Key;
     public bool On;
 }
@@ -160,11 +164,24 @@ internal sealed class OsdPopup : GlassPopup
         {
             "volume" => !s.On || s.Value == 0 ? "\uE74F" : s.Value < 34 ? "\uE993" : s.Value < 67 ? "\uE994" : "\uE995",
             "brightness" => "\uE706",
+            "note" => "\uE718",
             _ => s.Key == 0x14 ? "\uE84A" : s.Key == 0x90 ? "\uE75F" : "\uE765",
         };
         FontIcon icon = Ui.Icon(glyph, 17);
         icon.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(icon);
+
+        if (s.Kind == "note")
+        {
+            TextBlock title = Ui.Text(s.Title, 13.5, true);
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            Grid.SetColumn(title, 1);
+            row.Children.Add(title);
+            TextBlock text = Ui.Text(s.Text, 13, false, 0.7);
+            Grid.SetColumn(text, 2);
+            row.Children.Add(text);
+            return row;
+        }
 
         if (s.Kind == "lock")
         {

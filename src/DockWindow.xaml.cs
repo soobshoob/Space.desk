@@ -339,6 +339,7 @@ public sealed partial class DockWindow : Window
         var items = new List<DockItem>();
         foreach (PinnedApp pin in Secondary ? new List<PinnedApp>() : App.Settings.Pinned)
         {
+            if (pin.StartOnly) continue; // закреплено только в «Пуске»
             if (Launcher.IsSpaceExplore(pin.Key) || Launcher.IsSpaceExplore(pin.Launch) || pin.Name.Equals("Space.Explore", StringComparison.OrdinalIgnoreCase)) continue;
             items.Add(new DockItem
             {
@@ -491,6 +492,7 @@ public sealed partial class DockWindow : Window
     {
         Settings s = App.Settings;
         if (item.Pinned) s.Pinned.RemoveAll(p => p.Key == item.Key);
+        else if (s.Pinned.FirstOrDefault(p => p.Key.Equals(item.Key, StringComparison.OrdinalIgnoreCase)) is { } known) { known.StartOnly = false; known.Key = item.Key; } // уже есть в «Пуске» — показать и в доке
         else s.Pinned.Add(new PinnedApp { Key = item.Key, Name = item.Name, Launch = item.Launch, Icon = item.Icon });
         s.Save();
         RefreshApps(force: true);

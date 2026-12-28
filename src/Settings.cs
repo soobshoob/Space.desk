@@ -16,6 +16,7 @@ public sealed class Settings
     public int Transparency { get; set; } = 70;      // 0 — плотное стекло, 100 — почти прозрачное
     public int IslandMode { get; set; } = 0;         // 0 — ИИ, 1 — система, 2 — музыка
     public bool PinnedImported { get; set; } = false;
+    public System.Collections.Generic.List<string>? WindowsStartPins { get; set; } = null;   // что было закреплено в «Пуске» Windows; null — ещё не смотрели
     public string BatteryStyle { get; set; } = "inside";            // inside — число внутри значка, beside — рядом, icon — только значок
     public string ClockPlace { get; set; } = "right";               // right | center
     public string ClockFormat { get; set; } = "ddd d MMM  HH:mm";   // формат даты и времени в полосе
@@ -135,6 +136,8 @@ public sealed class PinnedApp
     public string Name { get; set; } = "";
     public string Launch { get; set; } = "";  // что запускать: путь, ярлык или shell:AppsFolder\…
     public string Icon { get; set; } = "";    // откуда брать значок
+    public bool StartOnly { get; set; } = false;   // только в «Пуске», в доке не показывать
+    public string WindowsId { get; set; } = "";    // чем закреплено в «Пуске» Windows, если пришло оттуда
 }
 
 internal static class Log

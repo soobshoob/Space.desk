@@ -233,7 +233,7 @@ internal static class Ui
     };
 
     /// <summary>Плитка программы: значок и подпись под ним.</summary>
-    public static Button AppTile(string name, string iconSource, double icon, double width, Action click, string? iconKey = null, string? altText = null, Action? alt = null)
+    public static Button AppTile(string name, string iconSource, double icon, double width, Action click, string? iconKey = null, Func<string>? altText = null, Action? alt = null)
     {
         var image = new Image { Width = icon, Height = icon };
         var panel = new StackPanel { Spacing = 6, Width = width };
@@ -252,23 +252,23 @@ internal static class Ui
         // Правая кнопка: подпись превращается во второе действие (например «Открепить»),
         // следующий щелчок его выполняет; увод мыши возвращает имя.
         bool armed = false;
-        Button button = Flat(panel, () => { if (armed && alt != null) { armed = false; alt(); } else click(); }, 16, 4, 8);
+        Button button = Flat(panel, () => { if (armed && alt != null) { Disarm(); alt(); } else click(); }, 16, 4, 8);
+        void Disarm()
+        {
+            armed = false; label.Text = name; image.Opacity = 1;
+            label.FontWeight = Microsoft.UI.Text.FontWeights.Normal;
+        }
         if (alt != null && altText != null)
         {
             button.RightTapped += (_, e) =>
             {
                 e.Handled = true;
                 armed = !armed;
-                label.Text = armed ? altText : name;
+                label.Text = armed ? altText() : name;
                 label.FontWeight = armed ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
                 image.Opacity = armed ? 0.45 : 1;
             };
-            button.PointerExited += (_, _) =>
-            {
-                if (!armed) return;
-                armed = false; label.Text = name; image.Opacity = 1;
-                label.FontWeight = Microsoft.UI.Text.FontWeights.Normal;
-            };
+            button.PointerExited += (_, _) => { if (armed) Disarm(); };
         }
         button.VerticalAlignment = VerticalAlignment.Top;
         _ = LoadIconAsync(image, iconSource, icon >= 80 ? 256 : icon >= 56 ? 96 : 64, iconKey);

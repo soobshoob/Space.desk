@@ -82,6 +82,15 @@ public partial class App : Application
             return;
         }
 
+        // Пункт меню «Закрепить в «Пуске» Space.desk»: Space.desk.exe --pin "путь"
+        int pin = Array.IndexOf(cmd, "--pin");
+        if (pin >= 0)
+        {
+            if (pin + 1 < cmd.Length) StartPins.Request(cmd[pin + 1]);
+            Exit();
+            return;
+        }
+
         // Сторож: только следит за оболочкой и перезапускает её после сбоя.
         if (cmd.Contains("--guard"))
         {
@@ -121,6 +130,7 @@ public partial class App : Application
         Notes.Load();
         WindowIcons.Changed += () => { Dock?.RefreshIcons(); foreach (DockWindow dock in ExtraDocks) dock.RefreshIcons(); };
         WindowIcons.Start();
+        StartPins.Start();
 
         // Обои по времени суток: проверяем раз в минуту
         // Окна оболочки нельзя сворачивать: если их свернула другая программа («свернуть все окна»,

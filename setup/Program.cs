@@ -148,6 +148,7 @@ namespace SpaceDeskSetup
                 "taskkill /im Space.desk.exe /f >nul 2>&1",
                 "reg delete \"HKCU\\" + RunKey + "\" /v Space.desk /f >nul 2>&1",
                 "reg delete \"HKCU\\" + UninstallKey + "\" /f >nul 2>&1",
+                "reg delete \"HKCU\\Software\\Classes\\exefile\\shell\\SpaceDesk.Pin\" /f >nul 2>&1",
                 "del \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Space.desk.lnk\" >nul 2>&1",
                 "cd /d \"%TEMP%\"",
                 "start \"\" /min cmd /c \"timeout /t 2 /nobreak >nul & rmdir /s /q \"%~dp0\"\"",
