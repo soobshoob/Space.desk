@@ -312,6 +312,17 @@ internal static class Launcher
     public const string OneCommander = @"C:\Program Files\OneCommander\OneCommander.exe";
 
     private static string? _spaceExplore;
+    private static readonly string InstalledSpaceExplore =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "SpaceExplore", "SpaceExplore.exe");
+
+    /// <summary>Путь ведёт к Space.Explore: SpaceExplore.exe или сборка с номером, SpaceExplore_0.3.9.exe (но не установщик).</summary>
+    public static bool IsSpaceExplore(string path)
+    {
+        int slash = path.LastIndexOf('\\');
+        return System.Text.RegularExpressions.Regex.IsMatch(slash < 0 ? path : path.Substring(slash + 1), @"^SpaceExplore(_[\d.]+)?\.exe$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
     /// <summary>
     /// Space.Explore — свой файловый менеджер. Ищется рядом с папкой проекта (SpaceExplore*\dist) и среди установленных программ;
     /// если он уже выбран в параметрах, берётся выбранный путь. Пустая строка — не найден.
@@ -320,6 +331,8 @@ internal static class Launcher
     {
         get
         {
+            // Установленная копия важнее той, что лежит в папке проекта и была выбрана раньше.
+            if (File.Exists(InstalledSpaceExplore)) return InstalledSpaceExplore;
             string chosen = App.Settings.FileManager;
             if (chosen.EndsWith("SpaceExplore.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(chosen)) return chosen;
             if (_spaceExplore != null) return _spaceExplore;
@@ -350,6 +363,7 @@ internal static class Launcher
         get
         {
             string chosen = App.Settings.FileManager;
+            if (IsSpaceExplore(chosen) && SpaceExplore.Length > 0) return SpaceExplore;
             if (chosen.Length > 0 && (chosen == "explorer.exe" || File.Exists(chosen))) return chosen;
             return HasOneCommander ? OneCommander : "explorer.exe";
         }

@@ -118,7 +118,7 @@ public sealed partial class DockWindow : Window
         double scale = PanelWindow.ScaleOf(_hwnd);
         // На дополнительном доке только «Пуск», все приложения и окна этого монитора.
         Visibility extra = Secondary ? Visibility.Collapsed : Visibility.Visible;
-        DownloadsButton.Visibility = extra;
+        DownloadsCell.Visibility = extra;
         BinButton.Visibility = extra;
         TailDivider.Visibility = extra;
 
@@ -328,6 +328,10 @@ public sealed partial class DockWindow : Window
             var others = App.ExtraDocks.Select(x => x.MonitorHandle).ToHashSet();
             windows = windows.Where(w => !others.Contains(MonitorFromWindow(w.Hwnd, 2))).ToList();
         }
+        // Space.Explore отдельным значком не показываем: его место занимает кнопка с папкой.
+        // На дополнительных доках такой кнопки нет, поэтому там он остаётся обычным значком.
+        List<WinInfo> files = Secondary ? new() : windows.Where(w => Launcher.IsSpaceExplore(w.ExePath)).ToList();
+        if (files.Count > 0) windows = windows.Except(files).ToList();
         var byKey = windows.GroupBy(w => w.Key).ToDictionary(g => g.Key, g => g.ToList());
         foreach (string key in byKey.Keys) if (!_order.Contains(key)) _order.Add(key);
         _order.RemoveAll(k => !byKey.ContainsKey(k));
@@ -335,6 +339,7 @@ public sealed partial class DockWindow : Window
         var items = new List<DockItem>();
         foreach (PinnedApp pin in Secondary ? new List<PinnedApp>() : App.Settings.Pinned)
         {
+            if (Launcher.IsSpaceExplore(pin.Key) || Launcher.IsSpaceExplore(pin.Launch) || pin.Name.Equals("Space.Explore", StringComparison.OrdinalIgnoreCase)) continue;
             items.Add(new DockItem
             {
                 Key = pin.Key, Name = pin.Name, Launch = pin.Launch, Icon = pin.Icon, Pinned = true,
@@ -353,12 +358,15 @@ public sealed partial class DockWindow : Window
         Ui.Dark = _dark;
         IntPtr active = Foreground.Hwnd;
         string signature = _dark + "|" + string.Join("|", items.Select(i => i.Key + (i.Windows.Count > 0 ? "+" : "-") + (i.Windows.Any(w => w.Hwnd == active) ? "*" : "") + (i.Windows.Count > 0 ? WindowIcons.Stamp(i.Key).ToString("x") : "")));
+        signature += "|files:" + files.Count + (files.Any(w => w.Hwnd == active) ? "*" : "");
         _items = items;
+        _filesItem.Windows = files;
         if (signature == _signature && !force) return;
         _signature = signature;
 
         AppsPanel.Children.Clear();
         foreach (DockItem item in items) AppsPanel.Children.Add(MakeButton(item, active));
+        UpdateFilesButton(active);
         Layout();
     }
 
@@ -501,10 +509,43 @@ public sealed partial class DockWindow : Window
 
     private void Apps_Click(object sender, RoutedEventArgs e) => App.Launchpad.Toggle();
 
+    /// <summary>Окна Space.Explore, которыми управляет кнопка с папкой.</summary>
+    private readonly DockItem _filesItem = new() { Name = "Space.Explore" };
+
+    /// <summary>Точка под кнопкой с папкой и её меню — по открытым окнам Space.Explore.</summary>
+    private void UpdateFilesButton(IntPtr active)
+    {
+        bool running = _filesItem.Windows.Count > 0;
+        FilesDot.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        FilesDot.Width = _filesItem.Windows.Any(w => w.Hwnd == active) ? 12 : 4;
+        FilesDot.Fill = Ui.Ink(_dark);
+        if (_menuOpen) return; // открытое меню не подменяем
+
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) => { _menuOpen = true; App.StackPopup.HidePopup(); };
+        menu.Closed += (_, _) => _menuOpen = false;
+        var downloads = new MenuFlyoutItem { Text = L.T("Открыть «Загрузки»") };
+        downloads.Click += (_, _) => Launcher.OpenFolder(Launcher.DownloadsFolder);
+        menu.Items.Add(downloads);
+        if (running)
+        {
+            var close = new MenuFlyoutItem { Text = _filesItem.Windows.Count > 1 ? L.T("Закрыть все окна") : L.T("Закрыть окно") };
+            close.Click += (_, _) => { foreach (WinInfo w in _filesItem.Windows) PostMessage(w.Hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); };
+            menu.Items.Add(close);
+            var kill = new MenuFlyoutItem { Text = L.T("Завершить принудительно") };
+            kill.Click += (_, _) => ForceQuit(_filesItem);
+            menu.Items.Add(kill);
+        }
+        DownloadsButton.ContextFlyout = menu;
+    }
+
     private void Downloads_Click(object sender, RoutedEventArgs e)
     {
         App.StackPopup.HidePopup();
-        Launcher.OpenFolder(Launcher.DownloadsFolder);
+        // Space.Explore открыт — показать его окно (или свернуть, если оно уже впереди), как у обычного значка.
+        if (_filesItem.Windows.Count > 0) { Activate(_filesItem); return; }
+        // Без папки в запуске: Space.Explore сам возвращает вкладки прошлого раза. «Загрузки» открываются из веера и меню.
+        Launcher.OpenFileManager();
     }
 
     private void Bin_Click(object sender, RoutedEventArgs e) => Launcher.OpenRecycleBin();

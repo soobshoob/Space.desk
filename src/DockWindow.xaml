@@ -57,10 +57,15 @@
 
             <Rectangle x:Name="TailDivider" Width="1" Height="30" Margin="2,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-            <Button Width="48" Height="48" Padding="0" BorderThickness="0" CornerRadius="14"
-                    x:Name="DownloadsButton" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Click="Downloads_Click">
-                <FontIcon Glyph="&#xE8B7;" FontSize="20" />
-            </Button>
+            <!-- «Загрузки» и Space.Explore: пока он открыт, под кнопкой точка, а нажатие показывает его окно -->
+            <Grid x:Name="DownloadsCell" Width="48" Height="48">
+                <Button Width="48" Height="48" Padding="0" BorderThickness="0" CornerRadius="14"
+                        x:Name="DownloadsButton" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Click="Downloads_Click">
+                    <FontIcon Glyph="&#xE8B7;" FontSize="20" />
+                </Button>
+                <Ellipse x:Name="FilesDot" Width="4" Height="4" Opacity="0.85" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                         Margin="0,0,0,-6" IsHitTestVisible="False" Visibility="Collapsed" />
+            </Grid>
             <Button x:Name="BinButton" Width="48" Height="48" Padding="0" BorderThickness="0" CornerRadius="14"
                     Background="{ThemeResource SubtleFillColorSecondaryBrush}" Click="Bin_Click">
                 <FontIcon Glyph="&#xE74D;" FontSize="20" />

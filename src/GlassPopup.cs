@@ -122,7 +122,7 @@ internal class GlassPopup : Window
     }
 
     /// <summary>Раскладка клавиатуры как в программе, из которой вызвали панель: иначе ввод начнётся на другом языке.</summary>
-    private static void SyncLayout()
+    internal static void SyncLayout()
     {
         if (Foreground.ThreadId == 0) return;
         IntPtr layout = GetKeyboardLayout(Foreground.ThreadId);

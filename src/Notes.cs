@@ -161,7 +161,6 @@ internal sealed class NoteWindow : Window
 
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern IntPtr SendNote(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
 
     public NoteData Data { get; }
     public IntPtr Hwnd { get; }
@@ -531,11 +530,34 @@ internal sealed class NoteWindow : Window
         Fit();
         if (focus)
         {
-            SetForegroundWindow(Hwnd);
             Activate();
-            _box.Focus(FocusState.Programmatic);
+            StartTyping();
         }
         else Sink();
+    }
+
+    /// <summary>
+    /// Новая заметка сразу готова к набору. Поле принимает фокус только после того, как появилось на экране,
+    /// а окно — после закрытия поиска, из которого его вызвали, поэтому пробуем несколько раз подряд.
+    /// </summary>
+    private async void StartTyping()
+    {
+        try
+        {
+            GlassPopup.SyncLayout(); // язык ввода — тот же, что был в активном окне
+            for (int i = 0; i < 10 && _loaded; i++)
+            {
+                if (GetForegroundWindow() != Hwnd) GlassPopup.ForceForeground(Hwnd);
+                if (_box.IsLoaded)
+                {
+                    _box.Focus(FocusState.Programmatic);
+                    if (i > 0 && _box.FocusState != FocusState.Unfocused && GetForegroundWindow() == Hwnd) return;
+                }
+                await Task.Delay(40);
+            }
+            Log.Write("Заметки: поле не получило фокус");
+        }
+        catch (Exception ex) { Log.Write("Заметки, фокус: " + ex.Message); }
     }
 
     /// <summary>Записать текст окна в данные.</summary>
