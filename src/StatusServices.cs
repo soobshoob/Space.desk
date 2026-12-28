@@ -318,50 +318,6 @@ internal static class AiStatus
     }
 }
 
-/// <summary>Что сейчас играет (любой проигрыватель, который сообщает об этом системе).</summary>
-internal static class Media
-{
-    private static Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager? _manager;
-    public static string Text { get; private set; } = "";
-    public static bool Playing { get; private set; }
-
-    public static async Task UpdateAsync()
-    {
-        try
-        {
-            _manager ??= await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            var session = _manager.GetCurrentSession();
-            if (session == null) { Text = ""; Playing = false; return; }
-            var props = await session.TryGetMediaPropertiesAsync();
-            string title = props?.Title ?? "", artist = props?.Artist ?? "";
-            Text = artist.Length > 0 && title.Length > 0 ? title + " · " + artist : title;
-            Playing = session.GetPlaybackInfo()?.PlaybackStatus == Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-        }
-        catch { Text = ""; Playing = false; }
-    }
-
-    public static async Task ToggleAsync()
-    {
-        try
-        {
-            var session = _manager?.GetCurrentSession();
-            if (session != null) await session.TryTogglePlayPauseAsync();
-        }
-        catch { }
-    }
-
-    public static async Task SkipAsync(bool next)
-    {
-        try
-        {
-            var session = _manager?.GetCurrentSession();
-            if (session == null) return;
-            if (next) await session.TrySkipNextAsync(); else await session.TrySkipPreviousAsync();
-        }
-        catch { }
-    }
-}
-
 /// <summary>Используется ли сейчас микрофон какой-нибудь программой.</summary>
 internal static class Microphone
 {

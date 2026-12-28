@@ -695,7 +695,7 @@ internal sealed class StackPopup : GlassPopup
 /// </summary>
 internal sealed class NotchView
 {
-    public const double Width = 440, Height = 190;
+    public const double Width = 460, Height = 218;
     private readonly Grid _root = new() { Width = Width, Height = Height, Background = Ui.Clear, Padding = new Thickness(0, 6, 0, 14), RowSpacing = 8 };
     private readonly TextBlock _title = new() { FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.5, Margin = new Thickness(18, 0, 18, 0) };
     private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
@@ -712,6 +712,7 @@ internal sealed class NotchView
     private bool _dark;
     private int _shownMode = -1;
     private bool _ready;
+    private MusicPage? _music;
     private static readonly int[] Order = { 0, 1, 3, 2 }; // Система, Сеть, Погода, Музыка
 
     public FrameworkElement Root => _root;
@@ -730,6 +731,8 @@ internal sealed class NotchView
         _root.Children.Add(_scroll);
         Grid.SetRow(_footer, 2);
         _root.Children.Add(_footer);
+
+        Media.Changed += () => { if (App.TopBar?.NotchOpen == true) _music?.Update(); };
 
         // Лента остановилась на другой странице — это и есть новый вид центрального поля.
         _scroll.ViewChanged += (_, e) =>
@@ -768,6 +771,8 @@ internal sealed class NotchView
         if (Wireless.Ssid.Length == 0) _ = Wireless.LoadAsync();
         _ = Media.UpdateAsync();
         _ = Weather.UpdateAsync();
+        _music = new MusicPage(dark);
+        Set(2, _music.Root);
         Refresh();
         int mode = Math.Clamp(App.Settings.IslandMode, 0, TopBarWindow.ModeCount - 1);
         // Ленту можно прокрутить только после разметки: ставим её на текущий вид чуть позже и до тех пор не слушаем её.
@@ -807,17 +812,7 @@ internal sealed class NotchView
         net.Children.Add(speeds);
         Set(1, net);
 
-        var music = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        TextBlock song = Ui.Text(Media.Text.Length > 0 ? Media.Text : L.T("Сейчас ничего не играет"), 14, Media.Text.Length > 0, Media.Text.Length > 0 ? 1 : 0.7);
-        song.TextTrimming = TextTrimming.CharacterEllipsis;
-        song.HorizontalAlignment = HorizontalAlignment.Center;
-        music.Children.Add(song);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center };
-        buttons.Children.Add(Ui.Flat(Ui.Icon("\uE892", 15), () => _ = Media.SkipAsync(false), 16, 12, 8));
-        buttons.Children.Add(Ui.Flat(Ui.Icon(Media.Playing ? "\uE769" : "\uE768", 17), () => _ = Media.ToggleAsync(), 16, 14, 8));
-        buttons.Children.Add(Ui.Flat(Ui.Icon("\uE893", 15), () => _ = Media.SkipAsync(true), 16, 12, 8));
-        music.Children.Add(buttons);
-        Set(2, music);
+        _music?.Update();
 
         var weather = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (Weather.Ready)
@@ -898,6 +893,10 @@ internal sealed class PreviewPopup : GlassPopup
 
     private const double TileWidth = 220, ThumbHeight = 128, TitleHeight = 30, Pad = 10, Gap = 8;
     private readonly List<IntPtr> _thumbnails = new();
+    private bool _behindDark;
+    private int _opened; // номер показа: отложенное обновление не должно трогать уже другой набор окон
+
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
 
     public PreviewPopup() { Radius = 18; }
 
@@ -914,7 +913,11 @@ internal sealed class PreviewPopup : GlassPopup
         int bottom = button.Top - (int)(16 * scale);
         var rect = new RECT { Left = x, Top = bottom - h, Right = x + w, Bottom = bottom };
         KeepOpenArea = button;
+        _opened++;
 
+        // Миниатюра висит выше дока, фон под ней может быть другим: тему берём по своему месту, иначе светлый текст ложится на светлое.
+        _behindDark = dark;
+        dark = ThemeSampler.Resolve(App.Settings.DockTheme, rect, ref _behindDark, dark);
         Ui.Dark = dark;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gap, Padding = new Thickness(Pad) };
         foreach (var (hwnd, title) in windows)
@@ -922,12 +925,26 @@ internal sealed class PreviewPopup : GlassPopup
             var tile = new Grid { Width = TileWidth, Height = TitleHeight + ThumbHeight };
             TextBlock label = Ui.Text(title.Length > 0 ? title : name, 12.5, false, 0.85);
             label.VerticalAlignment = VerticalAlignment.Top;
-            label.Margin = new Thickness(8, 6, 8, 0);
+            label.Margin = new Thickness(8, 6, 34, 0);
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
             tile.Children.Add(label);
             IntPtr target = hwnd;
             Button click = Ui.Flat(tile, () => { HidePopup(); WindowTracker.Activate(target); }, 12, 0, 0);
             click.VerticalContentAlignment = VerticalAlignment.Stretch;
-            row.Children.Add(click);
+
+            // Крестик лежит рядом с плиткой, а не внутри неё: нажатие на него не должно открывать окно.
+            FontIcon cross = Ui.Icon("\uE711", 10);
+            Button close = Ui.Flat(cross, () => _ = CloseAsync(name, windows, target, button, dark), 12, 0, 0);
+            close.Width = 26;
+            close.Height = 26;
+            close.HorizontalAlignment = HorizontalAlignment.Right;
+            close.VerticalAlignment = VerticalAlignment.Top;
+            close.Margin = new Thickness(0, 2, 2, 0);
+            ToolTipService.SetToolTip(close, L.T("Закрыть окно"));
+            var cell = new Grid();
+            cell.Children.Add(click);
+            cell.Children.Add(close);
+            row.Children.Add(cell);
         }
         PresentPassive(row, rect, dark);
 
@@ -951,6 +968,22 @@ internal sealed class PreviewPopup : GlassPopup
             };
             DwmUpdateThumbnailProperties(thumbnail, ref properties);
         }
+    }
+
+    /// <summary>Закрыть само окно программы. Остальные миниатюры остаются на месте.</summary>
+    private async Task CloseAsync(string name, List<(IntPtr hwnd, string title)> windows, IntPtr target, RECT button, bool dark)
+    {
+        try
+        {
+            int opened = _opened;
+            PostMessage(target, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            for (int i = 0; i < 12 && IsWindow(target) && IsWindowVisible(target); i++) await Task.Delay(60);
+            if (!IsOpen || opened != _opened) return;
+            HidePopup();
+            if (IsWindow(target) && IsWindowVisible(target)) { WindowTracker.Activate(target); return; } // программа спрашивает, сохранить ли файл
+            Open(name, windows.Where(w => w.hwnd != target && IsWindow(w.hwnd)).ToList(), button, dark);
+        }
+        catch (Exception ex) { Log.Write("Миниатюры, закрытие окна: " + ex.Message); }
     }
 
     private static RECT MonitorOfPoint(RECT near) =>

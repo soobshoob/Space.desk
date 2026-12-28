@@ -53,6 +53,8 @@ public sealed partial class TopBarWindow : Window
         Hotkey.Pressed += () => App.Spotlight.Toggle();
         Hotkey.WinPressed += () => App.Dock?.OpenStart();
         Touchpad.DesktopSwipeUp += () => { if (!App.Launchpad.IsOpen) App.Launchpad.Toggle(); };
+        Touchpad.OverPanel = SwipeOverNotch;
+        Hotkey.MediaKey += () => _ = Media.ToggleAsync();
         Hotkey.SwitchStep += step => App.AltTab.Step(step);
         Hotkey.SwitchCommit += () => App.AltTab.Commit();
         Hotkey.SwitchCancel += () => App.AltTab.Cancel();
@@ -163,6 +165,7 @@ public sealed partial class TopBarWindow : Window
             }
             RenderIsland(force: false);
             UpdateTheme(force: false);
+            if (!_hiddenForFullscreen) PanelWindow.KeepOnTop(_hwnd, "полоса");
         }
         catch (Exception ex) { Log.Write("Полоса: " + ex.Message); }
     }
@@ -236,7 +239,7 @@ public sealed partial class TopBarWindow : Window
     private void StartLanguageWatch()
     {
         _langTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
-        _langTimer.Tick += (_, _) => UpdateLanguage();
+        _langTimer.Tick += (_, _) => { Hotkey.SyncRemote(); UpdateLanguage(); };
         _langTimer.Start();
     }
 
@@ -430,6 +433,7 @@ public sealed partial class TopBarWindow : Window
     private readonly NotchView _notch = new();
     private DispatcherTimer? _notchTimer;
     private bool _notchOpen;
+    internal bool NotchOpen => _notchOpen;
     private RECT _notchRect, _notchIsland;
     private DateTime _notchHold = DateTime.MinValue, _notchOutside = DateTime.MinValue;
     private int _notchTicks;
@@ -477,15 +481,27 @@ public sealed partial class TopBarWindow : Window
         GetCursorPos(out POINT p);
         int pad = (int)(14 * PanelWindow.ScaleOf(_hwnd));
         bool Inside(RECT r) => p.X >= r.Left - pad && p.X <= r.Right + pad && p.Y >= r.Top - pad && p.Y <= r.Bottom + pad;
-        if (Inside(_notchRect) || Inside(_notchIsland) || DateTime.Now < _notchHold) { _notchOutside = DateTime.MinValue; return; }
+        bool inside = Inside(_notchRect) || Inside(_notchIsland);
+        Hotkey.HoldSpace(inside && Media.Title.Length > 0);
+        if (inside || DateTime.Now < _notchHold) { _notchOutside = DateTime.MinValue; return; }
         if (_notchOutside == DateTime.MinValue) _notchOutside = DateTime.Now;
         else if ((DateTime.Now - _notchOutside).TotalMilliseconds > 350) CloseNotch();
+    }
+
+    /// <summary>Двумя пальцами вверх или вниз над раскрытым плеером: другой источник музыки.</summary>
+    private bool SwipeOverNotch(POINT p, int direction)
+    {
+        if (!_notchOpen || App.Settings.IslandMode != 2) return false;
+        if (p.X < _notchRect.Left || p.X > _notchRect.Right || p.Y < _notchIsland.Top || p.Y > _notchRect.Bottom) return false;
+        Media.Cycle(direction);
+        return true;
     }
 
     private void CloseNotch()
     {
         if (!_notchOpen) return;
         _notchOpen = false;
+        Hotkey.HoldSpace(false);
         _notchTimer?.Stop();
         NotchHost.Visibility = Visibility.Collapsed;
         NotchHost.Children.Clear();

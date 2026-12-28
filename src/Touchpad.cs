@@ -38,7 +38,7 @@ internal static class Touchpad
     private static IntPtr _buffer;
     private static uint _bufferSize;
     private static bool _active, _fired, _logged;
-    private static double _startY;
+    private static double _startX, _startY;
     private static long _lastTwo;
 
     /// <summary>Двумя пальцами вверх по рабочему столу. Вызывается в потоке интерфейса.</summary>
@@ -121,7 +121,7 @@ internal static class Touchpad
             {
                 IntPtr report = _buffer + (int)header + 8 + r * reportSize;
                 int down = 0;
-                double sumY = 0;
+                double sumX = 0, sumY = 0;
                 foreach (ushort link in device.Links)
                 {
                     uint length = (uint)usages.Length;
@@ -132,11 +132,12 @@ internal static class Touchpad
                     if (HidP_GetUsageValue(0, 0x01, link, 0x31, out uint y, device.Preparsed, report, (uint)reportSize) != HidpOk) continue;
                     down++;
                     sumY += y;
+                    if (HidP_GetUsageValue(0, 0x01, link, 0x30, out uint x, device.Preparsed, report, (uint)reportSize) == HidpOk) sumX += x;
                 }
                 // Сколько пальцев всего в этом кадре (если тачпад сообщает): три пальца — системный жест, его не трогаем.
                 int total = down;
                 if (HidP_GetUsageValue(0, 0x0D, 0, 0x54, out uint contacts, device.Preparsed, report, (uint)reportSize) == HidpOk && contacts > 0) total = (int)contacts;
-                Step(down, total, down > 0 ? sumY / down : 0, device.RangeY);
+                Step(down, total, down > 0 ? sumX / down : 0, down > 0 ? sumY / down : 0, device.RangeY);
             }
         }
         catch (Exception ex)
@@ -145,13 +146,34 @@ internal static class Touchpad
         }
     }
 
-    private static void Step(int down, int total, double y, double range)
+    /// <summary>Спрашиваем первым: курсор над панелью, которая сама листается вверх и вниз? Аргументы — место курсора и направление (1 — вверх).</summary>
+    public static Func<POINT, int, bool>? OverPanel;
+
+    /// <summary>Курсор над карточкой уведомления? Аргументы — место и направление движения пальцев.</summary>
+    public static Func<POINT, int, int, bool>? OverToast;
+
+    private static void Step(int down, int total, double x, double y, double range)
     {
         long now = Environment.TickCount64;
         if (down == 2 && total == 2)
         {
-            if (!_active || now - _lastTwo > 250) { _active = true; _fired = false; _startY = y; }
+            if (!_active || now - _lastTwo > 250) { _active = true; _fired = false; _startX = x; _startY = y; }
             _lastTwo = now;
+            // Смахивание карточки уведомления в любую сторону.
+            double dx = x - _startX;
+            double dy = _startY - y;
+            if (!_fired && Math.Max(Math.Abs(dx), Math.Abs(dy)) > range * 0.10 && OverToast != null)
+            {
+                GetCursorPos(out POINT over);
+                bool sideways = Math.Abs(dx) >= Math.Abs(dy);
+                if (OverToast(over, sideways ? Math.Sign(dx) : 0, sideways ? 0 : -Math.Sign(dy))) { _fired = true; return; }
+            }
+            // Почти вертикальное движение над плеером: листает источники.
+            if (!_fired && Math.Abs(dy) > range * 0.12 && Math.Abs(dy) > 1.5 * Math.Abs(x - _startX) && OverPanel != null)
+            {
+                GetCursorPos(out POINT at);
+                if (OverPanel(at, dy > 0 ? 1 : -1)) { _fired = true; return; }
+            }
             // Вверх по тачпаду — координата уменьшается. Порог: шестая часть высоты тачпада.
             if (!_fired && _startY - y > range * 0.16)
             {

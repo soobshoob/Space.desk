@@ -47,6 +47,40 @@ internal static class PanelWindow
         return hwnd;
     }
 
+    private static DateTime _raiseLogged = DateTime.MinValue;
+
+    /// <summary>
+    /// Следит, чтобы панель оставалась поверх обычных окон. Пометку «поверх всех» Windows иногда снимает или перестаёт учитывать,
+    /// и тогда программа (чаще всего браузер) ложится на панель. Чужие окна, которые сами «поверх всех» (меню, подсказки), не трогаем.
+    /// </summary>
+    public static void KeepOnTop(IntPtr hwnd, string name)
+    {
+        const long Topmost = 0x00000008; // WS_EX_TOPMOST
+        if (!IsWindowVisible(hwnd)) return;
+        bool marked = (GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() & Topmost) != 0;
+        string reason = marked ? "" : "снята пометка";
+        if (marked)
+        {
+            RECT own = BoundsOf(hwnd);
+            IntPtr above = hwnd;
+            for (int i = 0; i < 300 && (above = GetWindow(above, 3 /* GW_HWNDPREV: окно выше */)) != IntPtr.Zero; i++)
+            {
+                if (!IsWindowVisible(above) || (GetWindowLongPtr(above, GWL_EXSTYLE).ToInt64() & Topmost) != 0) continue;
+                GetWindowThreadProcessId(above, out uint pid);
+                if (pid == (uint)Environment.ProcessId || !BoundsOf(above).Intersects(own)) continue;
+                if (DwmGetWindowAttributeInt(above, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0) continue;
+                reason = "закрывало окно " + ClassOf(above);
+                break;
+            }
+        }
+        if (reason.Length == 0) return;
+        // Сначала снять пометку, потом поставить: иначе Windows считает, что менять нечего.
+        const uint Keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        SetWindowPos(hwnd, new IntPtr(-2), 0, 0, 0, 0, Keep);
+        SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, Keep);
+        if ((DateTime.Now - _raiseLogged).TotalSeconds > 30) { _raiseLogged = DateTime.Now; Log.Write("Окна: " + name + " снова поверх остальных (" + reason + ")"); }
+    }
+
     /// <summary>Скругляет окно: всё за пределами скруглённого прямоугольника отрезается вместе со стеклом.</summary>
     public static void Round(IntPtr hwnd, int width, int height, double radiusPx)
     {

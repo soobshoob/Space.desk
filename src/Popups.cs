@@ -419,6 +419,7 @@ internal sealed class SettingsPopup : GlassPopup
 
             panel.Children.Add(Group(
                 Wide(L.T("Док"), Ui.Seg(new[] { (L.T("Прятать под окном"), "smart"), (L.T("Всегда прятать"), "always"), (L.T("Оставлять место"), "reserve") }, s.DockMode, dark, v => Change(() => s.DockMode = v), stretch: true)),
+                Row(L.T("Док всегда поверх окон"), Switch(s.DockMode == "top", v => Change(() => s.DockMode = v ? "top" : "smart"))),
                 Wide(L.T("Док на мониторах"), Ui.Seg(new[] { (L.T("Только главный"), "primary"), (L.T("Где курсор"), "cursor"), (L.T("На каждом"), "all") }, s.DockScreens, dark, v => Change(() => s.DockScreens = v), stretch: true))));
             panel.Children.Add(Group(
                 Wide(L.T("Плитки окон"), Ui.Seg(new[] { (L.T("Выкл."), "off"), (L.T("Авто"), "auto"), (L.T("Колонки"), "columns"), (L.T("Ряды"), "rows"), (L.T("Главное"), "master"), (L.T("Спираль"), "spiral") },
@@ -456,6 +457,7 @@ internal sealed class SettingsPopup : GlassPopup
                     (L.T("Правая кнопка по значку"), L.T("закрепить, открепить, закрыть, завершить принудительно")),
                     (L.T("Наведение на значок"), L.T("миниатюры окон программы")),
                     (L.T("Центр полосы"), L.T("наведите — раскроется: система, сеть, погода, музыка")),
+                    (L.T("Плеер в центре полосы"), L.T("пробел — пауза; два пальца вверх или вниз — другой источник музыки")),
                     (L.T("Заметка"), L.T("новая заметка; правая кнопка — показать все заметки поверх окон")),
                 }),
             };
@@ -530,6 +532,11 @@ internal sealed class SettingsPopup : GlassPopup
             rows.Add(Row("Мова / Language", Ui.Seg(new[] { ("Українська", "uk"), ("English", "en") }, s.Language, dark, v => Change(() => { s.Language = v; L.Apply(); }))));
             rows.Add(Row(L.T("Поиск на мониторе с курсором"), Switch(s.SpotlightAtCursor, v => Change(() => s.SpotlightAtCursor = v))));
             rows.Add(Row(L.T("Предпросмотр файлов в поиске"), Switch(s.SpotlightPreview, v => Change(() => s.SpotlightPreview = v))));
+            rows.Add(Row(L.T("Уведомления в стиле оболочки"), Switch(s.OwnToasts, v => Change(() => s.OwnToasts = v))));
+            var toastLinks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            toastLinks.Children.Add(Ui.Flat(Ui.Text(L.T("Пример"), 13), Toasts.Example, 12, 10, 5));
+            toastLinks.Children.Add(Ui.Flat(Ui.Text(L.T("Открыть настройку"), 13), () => { HidePopup(); Toasts.OpenSettings(); }, 12, 10, 5));
+            rows.Add(Row(Toasts.WindowsEnabled ? L.T("Уведомления в Windows") : L.T("В Windows они выключены"), toastLinks));
             rows.Add(Row(L.T("Свой переключатель окон Alt+Tab"), Switch(s.OwnAltTab, v => Change(() => s.OwnAltTab = v))));
             rows.Add(Row(L.T("Прятать системный индикатор громкости"), Switch(s.HideSystemOsd, v => Change(() => s.HideSystemOsd = v))));
             rows.Add(Row(L.T("Свой список значков трея"), Switch(s.OwnTray, v => Change(() => { s.OwnTray = v; if (v) TrayHost.Start(); else TrayHost.Stop(); }))));

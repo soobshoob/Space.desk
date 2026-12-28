@@ -168,6 +168,7 @@ public sealed partial class DockWindow : Window
                 _targetTop = show ? _shown.Top : _hiddenTop;
                 _slide.Start();
             }
+            if (_wantShown && _tick % 2 == 0) PanelWindow.KeepOnTop(_hwnd, "док");
             if (_tick % 3 == 0) UpdateTheme(force: false);
             HoverDownloads();
         }
@@ -214,7 +215,7 @@ public sealed partial class DockWindow : Window
 
         if (_menuOpen || App.StartOpen || App.StackOpen || App.PreviewOpen || App.SystemMenuOpen) return true; // пока открыто меню, док не уезжает
         if (Foreground.IsFullscreen) return false;           // в полноэкранном режиме док не показывается
-        if (mode == "reserve") return true;                  // место занято, док всегда на виду
+        if (mode is "reserve" or "top") return true;         // место занято или док нарочно лежит поверх окон: всегда на виду
 
         bool covered = mode == "always" || (!Foreground.IsDesktop && Foreground.Hwnd != IntPtr.Zero && Foreground.Bounds.Intersects(_shown));
         if (!covered) return true;

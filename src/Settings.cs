@@ -10,7 +10,7 @@ public sealed class Settings
     public string TopTheme { get; set; } = "match";   // auto (контраст с фоном) | match (как фон) | light | dark
     public string DockTheme { get; set; } = "auto";  // auto (контраст с фоном) | match (как фон) | light | dark
     public bool Compact { get; set; } = false;
-    public string DockMode { get; set; } = "smart";  // smart | always | reserve
+    public string DockMode { get; set; } = "smart";  // smart | always | reserve | top
     public bool HideTaskbar { get; set; } = true;
     public int Version { get; set; } = 0;
     public int Transparency { get; set; } = 70;      // 0 — плотное стекло, 100 — почти прозрачное
@@ -46,6 +46,8 @@ public sealed class Settings
     public int DockIconSize { get; set; } = 36;             // размер значков дока
     public string DockScreens { get; set; } = "primary";   // primary | cursor | all
     public bool SpotlightAtCursor { get; set; } = true;
+    public bool OwnToasts { get; set; } = true;       // уведомления Windows — своими карточками
+    public bool ToastsHinted { get; set; } = false;   // подсказка про настройку Windows уже показана
     public bool SpotlightPreview { get; set; } = true;   // предпросмотр файла справа в быстром поиске
     public bool WallpaperAuto { get; set; } = false;
     public string WallpaperDay { get; set; } = "";

@@ -40,7 +40,7 @@ internal static class Hotkey
     /// <summary>Если сочетание Alt+Пробел освободилось (другая программа закрыта), занимаем его обычным способом.</summary>
     public static void TryRegister()
     {
-        if (_registered || _hwnd == IntPtr.Zero) return;
+        if (_registered || _hwnd == IntPtr.Zero || RemoteDesk.Active) return;
         if (!RegisterHotKey(_hwnd, 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE)) return;
         _registered = true;
         Description = L.T("Alt + Пробел");
@@ -93,6 +93,43 @@ internal static class Hotkey
             : _hook != IntPtr.Zero ? L.T("Alt + Пробел (сочетание занято другой программой, оболочка перехватывает его первой)")
             : L.T("клавишу назначить не удалось");
         Log.Write($"Клавиши: Alt+Пробел зарегистрирован: {_registered} (код {error}); перехват в отдельном потоке: {(_hook != IntPtr.Zero ? "включён" : "ошибка")}");
+    }
+
+    // Пробел над раскрытым центральным полем — пауза и продолжение.
+    public static event Action? MediaKey;
+    private static volatile bool _mediaHover;
+    private static long _mediaSince, _lastOther;
+    private static bool _spaceHeld;
+
+    /// <summary>Курсор над раскрытым полем, и есть что ставить на паузу.</summary>
+    public static void HoldSpace(bool on)
+    {
+        if (on && !_mediaHover) _mediaSince = Environment.TickCount64;
+        _mediaHover = on;
+    }
+
+    private static bool _yielded;
+
+    /// <summary>
+    /// Пока работают в окне удалённого стола, Alt+Пробел отдаём ему: зарегистрированное сочетание Windows забрала бы себе.
+    /// Вызывается часто из потока интерфейса.
+    /// </summary>
+    public static void SyncRemote()
+    {
+        bool remote = RemoteDesk.Active;
+        if (remote && _registered)
+        {
+            UnregisterHotKey(_hwnd, 1);
+            _registered = false;
+            _yielded = true;
+            Log.Write("Клавиши: отданы удалённому столу (" + RemoteDesk.Name + ")");
+        }
+        else if (!remote && _yielded)
+        {
+            _yielded = false;
+            _registered = RegisterHotKey(_hwnd, 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE);
+            Log.Write("Клавиши: возвращены оболочке");
+        }
     }
 
     public static void Unregister()
@@ -170,6 +207,20 @@ internal static class Hotkey
 
     private static IntPtr HookCallback(int code, IntPtr wParam, IntPtr lParam)
     {
+        bool remote = code >= 0 && RemoteDesk.Active;
+        if (remote)
+        {
+            // Активно окно удалённого стола: сначала предлагаем клавишу ему. Забрал — оболочка её не трогает.
+            // Не забрал (например, RDP в окне настроен не перехватывать Win) — работаем как обычно, иначе открылся бы «Пуск» Windows.
+            IntPtr taken = CallNextHookEx(_hook, code, wParam, lParam);
+            if (taken != IntPtr.Zero)
+            {
+                _winDown = false; _swallowUp = false;
+                if (_switching) { _switching = false; Raise(SwitchCancel, "Alt+Tab"); }
+                _lastKey = Environment.TickCount64;
+                return taken;
+            }
+        }
         if (code >= 0)
         {
             var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
@@ -183,7 +234,7 @@ internal static class Hotkey
                 // «клавиша нажата» зависло бы навсегда. При удержании повторы идут чаще, так что долгая пауза — это новое нажатие.
                 if (now - _lastKey > 1500)
                 {
-                    _winDown = false; _swallowUp = false;
+                    _winDown = false; _swallowUp = false; _spaceHeld = false;
                     if (_switching) { _switching = false; Raise(SwitchCancel, "Alt+Tab"); }
                 }
                 _lastKey = now;
@@ -194,6 +245,21 @@ internal static class Hotkey
             {
                 int key = (int)info.vkCode;
                 _queue?.TryEnqueue(() => { try { LockKey?.Invoke(key); } catch { } });
+            }
+
+            // Если после раскрытия поля печатали что-то ещё, пробел остаётся тексту: курсор мог просто лежать сверху экрана.
+            if (!injected && info.vkCode != VK_SPACE && down) _lastOther = now;
+            if (!injected && info.vkCode == VK_SPACE)
+            {
+                if (up && _spaceHeld) { _spaceHeld = false; return new IntPtr(1); }
+                if (down && _spaceHeld) return new IntPtr(1);
+                bool plain = (info.flags & 0x20) == 0 && !Down(0x10) && !Down(0x11) && !Down(0x5B) && !Down(0x5C) && !_winDown;
+                if (down && plain && _mediaHover && _lastOther < _mediaSince)
+                {
+                    _spaceHeld = true;
+                    Raise(MediaKey, "Пробел в плеере");
+                    return new IntPtr(1);
+                }
             }
 
             // Alt+Tab: свой переключатель окон. Пока удерживается Alt, Tab и стрелки выбирают окно, отпускание Alt открывает его.
@@ -241,7 +307,7 @@ internal static class Hotkey
                 else if (win && up && _winDown)
                 {
                     _winDown = false;
-                    if (_winAlone) { System.Threading.Tasks.Task.Run(() => Log.Write("Клавиши: Win пойман перехватом")); Raise(WinPressed, "Клавиша Win"); return new IntPtr(1); }
+                    if (_winAlone) { System.Threading.Tasks.Task.Run(() => Log.Write("Клавиши: Win пойман перехватом" + (remote ? "; удалённый стол (" + RemoteDesk.Name + ") её не забрал" : ""))); Raise(WinPressed, "Клавиша Win"); return new IntPtr(1); }
                 }
                 else if (!win && down && _winDown && _winAlone)
                 {
@@ -253,7 +319,7 @@ internal static class Hotkey
                 }
             }
 
-            if (info.vkCode == VK_SPACE && !_registered)
+            if (info.vkCode == VK_SPACE && !_registered && !remote)
             {
                 bool alt = (info.flags & 0x20) != 0; // LLKHF_ALTDOWN
                 if (down && alt && !Down(0x11) && !Down(0x10) && !Down(0x5B) && !Down(0x5C))
@@ -272,7 +338,59 @@ internal static class Hotkey
                 if (up && _swallowUp) { _swallowUp = false; return new IntPtr(1); }
             }
         }
-        return CallNextHookEx(_hook, code, wParam, lParam);
+        return remote ? IntPtr.Zero : CallNextHookEx(_hook, code, wParam, lParam); // удалённому столу уже предложено выше
+    }
+}
+
+/// <summary>Активно ли сейчас окно удалённого стола или виртуальной машины.</summary>
+internal static class RemoteDesk
+{
+    // Начала имён программ: у некоторых в имени есть версия или номер (AnyDesk-1a2b3c.exe).
+    private static readonly string[] Clients =
+    {
+        "mstsc", "msrdc", "rdcman", "mremoteng", "remotedesktopmanager", "anydesk", "rustdesk", "teamviewer", "parsecd",
+        "vmconnect", "vmware", "vmplayer", "virtualboxvm", "vncviewer", "tvnviewer", "remote-viewer", "wfica32", "cdviewer",
+        "nxplayer", "moonlight", "strwinclt", "screenconnect", "horizon-client",
+    };
+
+    [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode)]
+    private static extern bool ProcessPath(IntPtr process, uint flags, System.Text.StringBuilder path, ref int size);
+
+    private sealed record Seen(IntPtr Hwnd, uint Pid, bool Remote, string Name);
+    private static volatile Seen _seen = new(IntPtr.Zero, 0, false, "");
+
+    public static string Name => _seen.Name;
+
+    /// <summary>Вызывается на каждое нажатие, поэтому программа определяется один раз на окно.</summary>
+    public static bool Active
+    {
+        get
+        {
+            IntPtr hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return false;
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            Seen seen = _seen;
+            if (seen.Hwnd == hwnd && seen.Pid == pid) return seen.Remote;
+            string name = NameOf(pid);
+            seen = new Seen(hwnd, pid, Clients.Any(c => name.StartsWith(c, StringComparison.OrdinalIgnoreCase)), name);
+            _seen = seen;
+            return seen.Remote;
+        }
+    }
+
+    private static string NameOf(uint pid)
+    {
+        IntPtr process = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (process == IntPtr.Zero) return "";
+        try
+        {
+            var path = new System.Text.StringBuilder(1024);
+            int size = path.Capacity;
+            return ProcessPath(process, 0, path, ref size) ? Path.GetFileNameWithoutExtension(path.ToString()) : "";
+        }
+        finally { CloseHandle(process); }
     }
 }
 

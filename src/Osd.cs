@@ -98,6 +98,7 @@ internal static class Osd
             _volume = volume;
             _muted = muted;
             if (App.QuickOpen) App.QuickPopup.Sync(volume, muted, -1);
+            else if (App.TopBar?.NotchOpen == true && App.Settings.IslandMode == 2) Media.Notify(); // громкость видна в самом плеере
             else Show(new OsdState { Kind = "volume", Value = volume, On = !muted });
         }
         catch { }
