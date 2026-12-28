@@ -14,7 +14,7 @@ Space.desk does not replace Explorer and does not patch the system. It hides the
 
 ## Install
 
-Installing is free, and nobody may charge you for it.
+You can install it yourself for free with the steps below. Only the author may offer paid installation or setup.
 
 **With the installer**
 
