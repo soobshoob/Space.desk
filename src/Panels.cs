@@ -517,28 +517,8 @@ internal static class Caffeine
 /// <summary>Загрузка процессора и памяти для центрального поля.</summary>
 internal static class SystemInfo
 {
-    private static ulong _idle, _total;
-
-    public static int CpuPercent()
-    {
-        if (!GetSystemTimes(out FILETIME idle, out FILETIME kernel, out FILETIME user)) return 0;
-        ulong i = idle.Value, t = kernel.Value + user.Value; // время ядра уже включает простой
-        ulong di = i - _idle, dt = t - _total;
-        _idle = i;
-        _total = t;
-        if (dt == 0) return 0;
-        return (int)Math.Clamp(100.0 * (dt - di) / dt, 0, 100);
-    }
-
-    private static DateTime _cpuAt = DateTime.MinValue;
-    private static int _cpuLast;
-
-    /// <summary>Загрузка процессора, пересчитывается не чаще раза в секунду (её читают и полоса, и раскрытая панель).</summary>
-    public static int CpuCached()
-    {
-        if ((DateTime.Now - _cpuAt).TotalMilliseconds >= 950) { _cpuLast = CpuPercent(); _cpuAt = DateTime.Now; }
-        return _cpuLast;
-    }
+    /// <summary>Загрузка процессора: снимается раз в секунду, её читают и полоса, и раскрытая панель.</summary>
+    public static int CpuCached() => (int)Math.Round(Sensors.Now.Cpu);
 
     private static DateTime _netAt = DateTime.MinValue;
     private static long _netDown, _netUp;

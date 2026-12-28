@@ -135,6 +135,7 @@ public partial class App : Application
         StartPins.Start();
         Toasts.Start();
         Alive.Start();
+        Sensors.Start();
         AppIcon.Apply();
 
         // Обои по времени суток: проверяем раз в минуту

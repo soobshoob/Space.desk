@@ -425,6 +425,7 @@ public sealed partial class TopBarWindow : Window
         App.Settings.Save();
         if (App.Settings.IslandMode == 2) _ = Media.UpdateAsync();
         RenderIsland(force: true);
+        if (_notchOpen && App.Settings.IslandMode == 0 && !_notchTall) { _notchTall = true; ShapeNotch(); }
     }
 
     /// <summary>По наведению поле вырастает вниз из полосы: подробности и выбор того, что показывать.</summary>
@@ -437,31 +438,19 @@ public sealed partial class TopBarWindow : Window
     private RECT _notchRect, _notchIsland;
     private DateTime _notchHold = DateTime.MinValue, _notchOutside = DateTime.MinValue;
     private int _notchTicks;
+    private bool _notchTall;
 
     private void OpenNotch(bool hold)
     {
         if (_notchOpen || _hiddenForFullscreen || _rect.Width == 0) return;
-        double scale = PanelWindow.ScaleOf(_hwnd);
         _notchIsland = Anchor(Island);
-        int w = (int)(NotchView.Width * scale), h = (int)(NotchView.Height * scale);
-        int x = Math.Clamp((_notchIsland.Left + _notchIsland.Right) / 2 - _rect.Left - w / 2, 0, Math.Max(0, _rect.Width - w));
-        _notchRect = new RECT { Left = _rect.Left + x, Top = _rect.Bottom, Right = _rect.Left + x + w, Bottom = _rect.Bottom + h };
+        _notchTall = App.Settings.IslandMode == 0;
         _notchHold = hold ? DateTime.Now.AddSeconds(4) : DateTime.MinValue;
         _notchOutside = DateTime.MinValue;
-
         NotchHost.Children.Clear();
         NotchHost.Children.Add(_notch.Root);
-        NotchHost.Margin = new Thickness(x / scale, Root.Height, 0, 0);
         NotchHost.Visibility = Visibility.Visible;
-
-        // Окно полосы становится выше; форма — полоса и под ней панель со скруглёнными нижними углами.
-        SetWindowPos(_hwnd, IntPtr.Zero, _rect.Left, _rect.Top, _rect.Width, _rect.Height + h, SWP_NOZORDER | SWP_NOACTIVATE);
-        int d = (int)(2 * 24 * scale);
-        IntPtr region = CreateRectRgn(0, 0, _rect.Width, _rect.Height);
-        IntPtr part = CreateRoundRectRgn(x, _rect.Height - d, x + w + 1, _rect.Height + h + 1, d, d);
-        CombineRgn(region, region, part, 2 /* RGN_OR */);
-        DeleteObject(part);
-        SetWindowRgn(_hwnd, region, true);
+        ShapeNotch();
 
         _notchOpen = true;
         _notch.Show(_dark);
@@ -472,6 +461,27 @@ public sealed partial class TopBarWindow : Window
         }
         _notchTicks = 0;
         _notchTimer.Start();
+    }
+
+    /// <summary>Размер и форма раскрытой панели под полосой.</summary>
+    private void ShapeNotch()
+    {
+        double scale = PanelWindow.ScaleOf(_hwnd);
+        double height = _notchTall ? NotchView.Tall : NotchView.Low;
+        _notch.SetHeight(height);
+        int w = (int)(NotchView.Width * scale), h = (int)(height * scale);
+        int x = Math.Clamp((_notchIsland.Left + _notchIsland.Right) / 2 - _rect.Left - w / 2, 0, Math.Max(0, _rect.Width - w));
+        _notchRect = new RECT { Left = _rect.Left + x, Top = _rect.Bottom, Right = _rect.Left + x + w, Bottom = _rect.Bottom + h };
+        NotchHost.Margin = new Thickness(x / scale, Root.Height, 0, 0);
+
+        // Окно полосы становится выше; форма — полоса и под ней панель со скруглёнными нижними углами.
+        SetWindowPos(_hwnd, IntPtr.Zero, _rect.Left, _rect.Top, _rect.Width, _rect.Height + h, SWP_NOZORDER | SWP_NOACTIVATE);
+        int d = (int)(2 * 24 * scale);
+        IntPtr region = CreateRectRgn(0, 0, _rect.Width, _rect.Height);
+        IntPtr part = CreateRoundRectRgn(x, _rect.Height - d, x + w + 1, _rect.Height + h + 1, d, d);
+        CombineRgn(region, region, part, 2 /* RGN_OR */);
+        DeleteObject(part);
+        SetWindowRgn(_hwnd, region, true);
     }
 
     private void NotchTick()

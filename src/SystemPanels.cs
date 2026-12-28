@@ -699,8 +699,8 @@ internal sealed class StackPopup : GlassPopup
 /// </summary>
 internal sealed class NotchView
 {
-    public const double Width = 460, Height = 218;
-    private readonly Grid _root = new() { Width = Width, Height = Height, Background = Ui.Clear, Padding = new Thickness(0, 6, 0, 14), RowSpacing = 8 };
+    public const double Width = 460, Low = 218, Tall = 350; // «Системе» нужно больше места
+    private readonly Grid _root = new() { Width = Width, Height = Low, Background = Ui.Clear, Padding = new Thickness(0, 6, 0, 14), RowSpacing = 8 };
     private readonly TextBlock _title = new() { FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.5, Margin = new Thickness(18, 0, 18, 0) };
     private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
     private readonly ScrollViewer _scroll = new()
@@ -717,9 +717,13 @@ internal sealed class NotchView
     private int _shownMode = -1;
     private bool _ready;
     private MusicPage? _music;
+    private SystemPage? _system;
     private static readonly int[] Order = { 0, 1, 3, 2 }; // Система, Сеть, Погода, Музыка
 
     public FrameworkElement Root => _root;
+
+    /// <summary>Высота панели. Пока она открыта, меньше не становится: иначе кнопки внизу уезжали бы из-под курсора.</summary>
+    public void SetHeight(double height) => _root.Height = height;
 
     public NotchView()
     {
@@ -743,7 +747,7 @@ internal sealed class NotchView
         {
             if (e.IsIntermediate || !_ready) return;
             int page = Order[Math.Clamp((int)Math.Round(_scroll.HorizontalOffset / Width), 0, TopBarWindow.ModeCount - 1)];
-            if (page != App.Settings.IslandMode) { App.TopBar?.SetIslandMode(page); Header(); }
+            if (page != App.Settings.IslandMode) { App.TopBar?.SetIslandMode(page); Refresh(); }
         };
         // Колесо мыши листает по одному виду; жест тачпада обрабатывает сама лента.
         _root.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
@@ -763,7 +767,7 @@ internal sealed class NotchView
     private void Go(int mode)
     {
         App.TopBar?.SetIslandMode(mode);
-        Header();
+        Refresh();
         _scroll.ChangeView(Array.IndexOf(Order, mode) * Width, null, null, false); // плавно
     }
 
@@ -777,6 +781,8 @@ internal sealed class NotchView
         _ = Weather.UpdateAsync();
         _music = new MusicPage(dark);
         Set(2, _music.Root);
+        _system = new SystemPage(dark);
+        Set(0, _system.Root);
         Refresh();
         int mode = Math.Clamp(App.Settings.IslandMode, 0, TopBarWindow.ModeCount - 1);
         // Ленту можно прокрутить только после разметки: ставим её на текущий вид чуть позже и до тех пор не слушаем её.
@@ -800,12 +806,8 @@ internal sealed class NotchView
         if (App.Settings.IslandMode == 2) _ = Media.UpdateAsync();
         Header();
 
-        var (used, total) = SystemInfo.Memory();
-        int cpu = SystemInfo.CpuCached();
-        var system = new StackPanel { Spacing = 12, VerticalAlignment = VerticalAlignment.Center };
-        system.Children.Add(Meter(L.T("ЦП"), cpu, cpu + " %"));
-        system.Children.Add(Meter(L.T("ОЗУ"), total > 0 ? 100 * used / total : 0, $"{used:0.#}{L.T(" из ")}{total:0}{L.T(" ГБ")}"));
-        Set(0, system);
+        // Подробности собираются, только пока «Система» на экране.
+        if (App.Settings.IslandMode == 0) _system?.Update();
 
         SystemInfo.UpdateNetwork();
         var net = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
@@ -850,29 +852,6 @@ internal sealed class NotchView
         _title.Foreground = Ui.Ink(_dark);
         string[] names = TopBarWindow.ModeNames;
         _footer.Child = Ui.Seg(new[] { (names[0], 0), (names[1], 1), (names[3], 3), (names[2], 2) }, mode, _dark, Go, stretch: true);
-    }
-
-    private static Grid Meter(string name, double percent, string value)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
-        grid.Children.Add(Ui.Text(name, 13, true));
-        var track = new Grid { Height = 6, VerticalAlignment = VerticalAlignment.Center };
-        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Clamp(percent, 0.5, 100), GridUnitType.Star) });
-        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Clamp(100 - percent, 0.5, 100), GridUnitType.Star) });
-        var back = new Border { Background = Ui.Press, CornerRadius = new CornerRadius(3) };
-        Grid.SetColumnSpan(back, 2);
-        track.Children.Add(back);
-        track.Children.Add(new Border { Background = Ui.Ink(Ui.Dark), CornerRadius = new CornerRadius(3) });
-        Grid.SetColumn(track, 1);
-        grid.Children.Add(track);
-        TextBlock right = Ui.Text(value, 12.5, false, 0.7);
-        right.HorizontalAlignment = HorizontalAlignment.Right;
-        Grid.SetColumn(right, 2);
-        grid.Children.Add(right);
-        return grid;
     }
 }
 
