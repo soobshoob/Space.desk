@@ -1,0 +1,4 @@
+# License texts keep LF everywhere: their SHA-256 must not change.
+LICENSE.md text eol=lf
+LICENSE.uk.md text eol=lf
+THIRD-PARTY-LICENSES.txt text eol=lf
