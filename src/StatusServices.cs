@@ -438,3 +438,82 @@ internal static class Guard
         });
     }
 }
+
+/// <summary>
+/// Следит, что поток интерфейса отвечает. Если он застрял, записывает в журнал, на чём именно, и завершает процесс:
+/// сторож тут же запускает оболочку заново.
+/// </summary>
+internal static class Alive
+{
+    private const int Limit = 15000;
+    private static volatile string _stage = "";
+    private static long _answered, _asked;
+    private static uint _uiThread;
+
+    private delegate bool EnumProc(IntPtr hwnd, IntPtr data);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback, IntPtr data);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+
+    /// <summary>Выполнить, запомнив название: если работа застрянет, оно попадёт в журнал.</summary>
+    public static void Do(string stage, Action work)
+    {
+        string before = _stage;
+        _stage = stage;
+        try { work(); }
+        finally { _stage = before; }
+    }
+
+    /// <summary>Вызывать из потока интерфейса.</summary>
+    public static void Start()
+    {
+        bool guarded = Environment.GetCommandLineArgs().Contains("--child"); // без сторожа перезапустить некому
+        var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        _uiThread = GetCurrentThreadId();
+        _asked = _answered = Environment.TickCount64;
+        new System.Threading.Thread(() =>
+        {
+            long last = Environment.TickCount64;
+            bool told = false;
+            while (true)
+            {
+                System.Threading.Thread.Sleep(1000);
+                long now = Environment.TickCount64;
+                bool slept = now - last > 5000; // компьютер спал: отсчёт заново
+                last = now;
+                long answered = System.Threading.Interlocked.Read(ref _answered);
+                if (slept || answered >= _asked)
+                {
+                    if (told) Log.Write("Интерфейс снова отвечает");
+                    told = false;
+                    _asked = now;
+                    if (!queue.TryEnqueue(() => System.Threading.Interlocked.Exchange(ref _answered, Environment.TickCount64))) return; // оболочка закрывается
+                    continue;
+                }
+                if (now - _asked < Limit || told) continue;
+                told = true;
+                Report();
+                if (guarded) Process.GetCurrentProcess().Kill();
+            }
+        }) { IsBackground = true, Name = "Alive" }.Start();
+    }
+
+    private static void Report()
+    {
+        try
+        {
+            string state = "";
+            foreach (ProcessThread thread in Process.GetCurrentProcess().Threads)
+                if (thread.Id == _uiThread) state = thread.ThreadState == System.Diagnostics.ThreadState.Wait ? "ждёт (" + thread.WaitReason + ")" : thread.ThreadState.ToString();
+            var hung = new List<string>();
+            EnumWindows((hwnd, _) =>
+            {
+                if (Native.IsWindowVisible(hwnd) && IsHungAppWindow(hwnd)) hung.Add(Native.ClassOf(hwnd));
+                return true;
+            }, IntPtr.Zero);
+            Log.Write($"ЗАВИСАНИЕ: интерфейс не отвечает {Limit / 1000} с; занятие: {(_stage.Length > 0 ? _stage : "неизвестно")}; поток {state}; " +
+                      $"не отвечают окна: {(hung.Count > 0 ? string.Join(", ", hung) : "нет")}; активно {Native.ClassOf(Native.GetForegroundWindow())}");
+        }
+        catch (Exception ex) { Log.Write("ЗАВИСАНИЕ: занятие " + _stage + "; " + ex.Message); }
+    }
+}

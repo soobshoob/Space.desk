@@ -1,74 +1,98 @@
+<img src="brand/space-desk.png" width="96" alt="Space.desk icon">
+
 # Space.desk
 
-A desktop shell for Windows 10/11 in a "liquid glass" style: a top bar, a dock, a Spotlight-style search, a full-screen app grid and a set of small panels that replace the taskbar — while Windows itself stays untouched underneath.
+English | [Українська](README.uk.md)
+
+A desktop shell for Windows 10/11 in a "liquid glass" style: a top bar, a dock, a search window, a full-screen app grid and small panels that take the place of the taskbar. Windows itself stays as it is underneath.
 
 ![Space.desk: top bar, dock, settings and search](docs/preview.png)
+
+I believe software is becoming personal: you say what you need, and AI makes it. This program is made that way: AI does the development. I publish it to share it. It costs nothing and carries no ads. You may use it and change it freely; you may not sell it or pass it off as your own.
 
 Space.desk does not replace Explorer and does not patch the system. It hides the Windows taskbar while it runs and brings it back when you quit.
 
 ## Install
 
-1. Download `Space.desk-Setup.exe` from the [Releases](https://github.com/soobshoob/Space.desk/releases) page.
-2. Run it. It installs for the current user only (no administrator rights) into `%LocalAppData%\Programs\Space.desk`, adds a Start menu shortcut and starts the shell with Windows.
-3. To remove it: Windows Settings → Apps → Installed apps → Space.desk.
+Installing is free, and nobody may charge you for it.
 
-The installer is not code-signed, so Windows SmartScreen may ask for confirmation on first run.
+**With the installer**
 
-If the shell ever closes abnormally and the taskbar does not come back, run `Space.desk.exe --restore`.
+1. Download `Space.desk-Setup.exe` from [Releases](https://github.com/soobshoob/Space.desk/releases).
+2. Run it. It needs no administrator rights, installs for the current user into `%LocalAppData%\Programs\Space.desk`, adds a Start menu shortcut and starts the shell with Windows.
+3. The file is not signed, so Windows may warn about an unknown publisher: **More info → Run anyway**.
+
+**Without the installer**
+
+1. Download `Space.desk-<version>-portable.zip` from the same page and unpack all of it into one folder.
+2. Run `Space.desk.exe`.
+
+**Remove:** Windows Settings → Apps → Installed apps → Space.desk. Settings and notes stay in `%LocalAppData%\Space.desk`; delete that folder by hand if you do not need them.
+
+**If the taskbar does not come back** after a crash, run `Space.desk.exe --restore`.
+
+## Set up
+
+Click your picture at the left end of the top bar and choose the shell settings.
+
+| Tab | What to set there |
+| --- | --- |
+| Look | Transparency, text and icon size, light or dark theme, the program icon in colour or black and white, wallpapers for day and night |
+| Bar | What the bar shows, clock format, city for the weather |
+| Windows | When the dock hides, on which monitors it is shown, window tiling and the gap |
+| Screensaver | Picture folder, delay, motion, lock afterwards |
+| System | File manager, language (Ukrainian or English), the Win key, notifications, start with Windows |
+| Help | All commands and gestures; about the program and the license |
+
+Two things live outside the shell:
+
+- **File search** uses [Everything](https://www.voidtools.com/) when it is running. Without it the shell uses its own, simpler list.
+- **Notifications** must be turned on in Windows (Settings → System → Notifications). The shell then shows them as its own cards and moves the Windows banners out of the way.
 
 ## What is inside
 
-**Top bar**
-- Profile picture, the active app name and quick buttons: search, files, Windows settings, a new sticky note.
-- A central "island" that expands on hover: system load, network, weather, music with live bars.
-- Hidden tray icons in their own panel, keyboard layout, Wi-Fi / Bluetooth / volume / brightness panel, calendar, a "keep awake" switch.
-- Own on-screen indicators for volume, brightness, mute, Caps Lock and Num Lock.
+**Top bar.** Active app, quick buttons, tray icons, keyboard layout, Wi-Fi, Bluetooth, volume, brightness, notifications, calendar, "keep awake". The field in the middle opens on hover: system load, network, weather or a music player.
 
-**Dock**
-- Start, all apps, pinned and running apps, Downloads stack, Recycle Bin.
-- Window previews on hover, force-quit from the context menu.
-- One dock, a dock per monitor, or a dock that follows the cursor.
+**Dock.** Start, all apps, pinned and running programs, Downloads, Recycle Bin. Window previews on hover, force-quit from the menu.
 
-**Search (Alt + Space)**
-- Apps, files (through [Everything](https://www.voidtools.com/) when it is running; type `f name` for files only), a calculator, web and AI prefixes (`g`, `yt`, `ai`, `gpt`), shell commands.
-- Folders open in the file manager you choose: Explorer, OneCommander or Space.Explore.
+**Search: Alt + Space.** Programs, files (`f name`), files by extension (`.pdf`), a calculator, web and AI (`g`, `yt`, `ai`, `gpt`), shell commands.
 
-**Windows**
-- Automatic tiling with several layouts (columns, rows, master, spiral), an adjustable gap, drag a window onto another to swap them.
-- Own Alt + Tab switcher with live previews.
+**Commands from the search.** Type `>` and any PowerShell or CMD command. A command that only does something (`reboot`, `mkdir`) runs without a window; a command that shows something (`tree`, `ipconfig`) opens in Windows Terminal with PowerShell 7 if it is installed. `sudo` in front runs it as administrator. Well-known commands work without the `>`. Note that `reboot`, `shutdown`, `logoff` and `sleep` act as soon as you press Enter.
 
-**Desktop**
-- Sticky notes: paper or glass style, size follows the text, bold / italic / underline / strikethrough, headings, timestamps, a place line, shortcuts to files.
-- Two wallpapers that switch by time of day or by sunrise and sunset.
-- A photo screensaver: folder of pictures, zoom or drift, transitions, optional lock.
+**Windows.** Tiling with several layouts; 3D programs keep the full width of the screen. Own Alt + Tab with live previews.
 
-**Touchpad**
-- Two fingers up on the desktop opens the app grid, two fingers down closes it; pages follow your fingers.
+**Desktop.** Sticky notes, wallpapers by time of day, a photo screensaver.
 
-The interface is available in Ukrainian and English.
+**Touchpad.** Two fingers up on the desktop opens all programs, two fingers down closes them.
 
 ## Build from source
 
-Requirements: Windows 10 19041 or newer, x64, [.NET SDK 10](https://dotnet.microsoft.com/download).
+You need Windows 10 19041 or newer, x64, and the [.NET SDK 10](https://dotnet.microsoft.com/download).
 
 ```
-build.cmd        build into dist\
-run.cmd          start the shell with its watchdog
-update-installed.cmd   rebuild and update an already installed copy
+build.cmd              build into dist\
+run.cmd                start the shell
+update-installed.cmd   rebuild and update an installed copy
 ```
 
-To build the installer, create an empty file `make-setup.flag` next to `build.cmd` and build again; the result is `release\Space.desk-Setup.exe`.
+For the installer, create an empty file `make-setup.flag` next to `build.cmd` and build again; the result is `release\Space.desk-Setup.exe`. On GitHub: Actions → Release → Run workflow.
 
-Project layout:
+`src/` is the shell (C#, WinUI 3), `setup/` is the installer, `brand/` holds the icons.
 
-| Path | What |
-| --- | --- |
-| `src/` | The shell: C#, WinUI 3 (Windows App SDK), unpackaged and self-contained |
-| `setup/` | The installer: a small .NET Framework 4.8 program with the app embedded as a zip |
+## License
 
-Settings and notes are stored in `%LocalAppData%\Space.desk`.
+Source available: the code is open to read and change, selling is not allowed. Free for any use, including at work.
 
-## Notes
+- [LICENSE.md](LICENSE.md) (English, the main text)
+- [LICENSE.uk.md](LICENSE.uk.md) (Ukrainian)
+- [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt): parts made by other people, under their own licenses
 
-- The tray icon host follows the approach of [ManagedShell](https://github.com/cairoshell/ManagedShell) (Apache 2.0): a window that receives the notification-area messages and forwards them to the real taskbar.
-- This is a personal project in active development. Expect rough edges.
+The tray icon host is adapted from [ManagedShell](https://github.com/cairoshell/ManagedShell) (Apache 2.0) and the transparent window from [WinUIEx](https://github.com/dotMorten/WinUIEx) (MIT). Weather comes from [Open-Meteo](https://open-meteo.com/); its free service is meant for non-commercial use.
+
+## The Space family / Родина Space
+
+- [Space.explore](https://github.com/soobshoob/Space.explore): file manager
+- [Space.pdf](https://github.com/soobshoob/Space.pdf): PDF
+- [Space.tools (Backpack)](https://github.com/soobshoob/backpack): a set of tools
+
+This is a personal project in active development. Expect rough edges.

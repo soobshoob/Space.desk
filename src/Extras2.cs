@@ -308,8 +308,11 @@ internal sealed class SystemMenuPopup : GlassPopup
             ("\uE756", L.T("Терминал"), () => Launcher.Open("wt.exe")),
             ("\uE7EF", L.T("Терминал (администратор)"), () =>
             {
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("wt.exe") { UseShellExecute = true, Verb = "runas" }); }
-                catch (Exception ex) { Log.Write("Терминал от администратора: " + ex.Message); }
+                _ = Task.Run(() =>
+                {
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("wt.exe") { UseShellExecute = true, Verb = "runas" }); }
+                    catch (Exception ex) { Log.Write("Терминал от администратора: " + ex.Message); }
+                });
             }),
             ("\uE9D9", L.T("Диспетчер задач"), () => Launcher.Open("taskmgr.exe")),
             ("\uE713", L.T("Параметры Windows"), () => Launcher.Open("ms-settings:")),

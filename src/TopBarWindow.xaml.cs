@@ -59,7 +59,7 @@ public sealed partial class TopBarWindow : Window
         Hotkey.SwitchCommit += () => App.AltTab.Commit();
         Hotkey.SwitchCancel += () => App.AltTab.Cancel();
 
-        _timer.Tick += (_, _) => Tick();
+        _timer.Tick += (_, _) => Alive.Do("полоса", Tick);
         _timer.Start();
     }
 

@@ -28,7 +28,8 @@ internal sealed class TrayIcon
 /// Собственный приёмник значков области уведомлений.
 /// Программы отправляют значки окну класса Shell_TrayWnd, которое стоит выше остальных; оболочка создаёт такое окно,
 /// запоминает значки и пересылает каждое сообщение настоящей панели задач, чтобы та оставалась в рабочем состоянии.
-/// Приём — как в проекте ManagedShell (лицензия Apache 2.0).
+/// Переработано на основе ManagedShell, файл TrayService.cs (https://github.com/cairoshell/ManagedShell, лицензия Apache 2.0): код изменён —
+/// свои структуры и хранение значков, пересылка с ограничением ожидания, таймер вместо перехвата событий. Текст лицензии — в THIRD-PARTY-LICENSES.txt.
 /// </summary>
 internal static class TrayHost
 {
@@ -231,7 +232,9 @@ internal static class TrayHost
         if (_real == IntPtr.Zero || !IsWindow(_real)) _real = RealTray();
         if (_real == IntPtr.Zero) return DefWindowProcW(hwnd, msg, wParam, lParam);
         if (msg == WM_USER + 372) { Native.PostMessage(_real, msg, wParam, lParam); return DefWindowProcW(hwnd, msg, wParam, lParam); }
-        return SendMessageW(_real, msg, wParam, lParam);
+        IntPtr answer = IntPtr.Zero;
+        Alive.Do("трей", () => Native.SendMessageTimeout(_real, msg, wParam, lParam, 0x0002 /* зависший Проводник не ждём */, 1500, out answer));
+        return answer;
     }
 
     private static IntPtr Handle(uint value) => new(unchecked((int)value));

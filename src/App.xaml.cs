@@ -9,7 +9,7 @@ namespace SpaceDesk;
 
 public partial class App : Application
 {
-    public const string VersionText = "1.9";
+    public static readonly string VersionText = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "";
 
     private static Mutex? _mutex;
     private static DispatcherTimer? _tiles, _wall, _saver;
@@ -123,7 +123,7 @@ public partial class App : Application
 
         // Плитки окон: проверяем, не появилось ли новое окно
         var tiles = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
-        tiles.Tick += (_, _) => { TopGuard.Tick(); Tiler.Tick(); };
+        tiles.Tick += (_, _) => { Alive.Do("окна поверх всех", TopGuard.Tick); Alive.Do("плитки", Tiler.Tick); };
         tiles.Start();
         _tiles = tiles;
 
@@ -134,20 +134,22 @@ public partial class App : Application
         WindowIcons.Start();
         StartPins.Start();
         Toasts.Start();
+        Alive.Start();
+        AppIcon.Apply();
 
         // Обои по времени суток: проверяем раз в минуту
         // Окна оболочки нельзя сворачивать: если их свернула другая программа («свернуть все окна»,
         // управление экраном и т. п.), они сразу возвращаются на место.
         _unfold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-        _unfold.Tick += (_, _) => Unfold();
+        _unfold.Tick += (_, _) => Alive.Do("возврат свёрнутых панелей", Unfold);
         _unfold.Start();
 
         var wall = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
-        wall.Tick += (_, _) => Wallpaper.Tick();
+        wall.Tick += (_, _) => { Wallpaper.Tick(); AppIcon.Apply(); }; // тему панели задач могли сменить
 
         // Заставка: раз в несколько секунд проверяем, сколько времени не было ввода
         var saver = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-        saver.Tick += (_, _) => Saver.Tick();
+        saver.Tick += (_, _) => Alive.Do("заставка", Saver.Tick);
         saver.Start();
         _saver = saver;
         wall.Start();

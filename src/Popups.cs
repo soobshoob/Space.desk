@@ -297,6 +297,30 @@ internal sealed class SettingsPopup : GlassPopup
         return new Border { Background = Ui.Press, CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 4, 14, 4), Child = stack };
     }
 
+    private const string Home = "https://github.com/soobshoob/Space.desk";
+
+    /// <summary>«О программе»: значок, версия, лицензия.</summary>
+    private Border About(bool dark)
+    {
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(0, 10, 0, 6) };
+        head.Children.Add(AppIcon.View(44, dark));
+        var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        names.Children.Add(Ui.Text("Space.desk " + App.VersionText, 15, true));
+        names.Children.Add(Ui.Text(L.T("автор — soobshoob, 2026; разработкой занимается ИИ"), 12.5, false, 0.65));
+        head.Children.Add(names);
+        TextBlock terms = Ui.Text(L.T("Исходный код открыт для просмотра и изменения. Пользоваться и переделывать можно свободно, продавать нельзя."), 12.5, false, 0.75);
+        terms.TextWrapping = TextWrapping.Wrap;
+        var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 8, 0, 10) };
+        links.Children.Add(Ui.Pill(L.T("Лицензия"), false, dark, () => { HidePopup(); Launcher.Open(Home + "/blob/main/" + (L.English ? "LICENSE.md" : "LICENSE.uk.md")); }, 30));
+        links.Children.Add(Ui.Pill(L.T("Сторонние части"), false, dark, () => { HidePopup(); Launcher.Open(System.IO.Path.Combine(AppContext.BaseDirectory, "THIRD-PARTY-LICENSES.txt")); }, 30));
+        links.Children.Add(Ui.Pill(L.T("Исходный код"), false, dark, () => { HidePopup(); Launcher.Open(Home); }, 30));
+        var box = new StackPanel();
+        box.Children.Add(head);
+        box.Children.Add(terms);
+        box.Children.Add(links);
+        return Group(box);
+    }
+
     private void Build()
     {
         Settings s = App.Settings;
@@ -328,6 +352,7 @@ internal sealed class SettingsPopup : GlassPopup
                 Row(L.T("Размер текста"), Ui.Seg(new[] { ("90 %", 0.9), ("100 %", 1.0), ("110 %", 1.1), ("125 %", 1.25) }, s.TextScale, dark, v => Change(() => s.TextScale = v))),
                 Row(L.T("Значки трея"), Ui.Seg(new[] { ("16", 16), ("20", 20), ("24", 24) }, s.TrayIconSize, dark, v => Change(() => s.TrayIconSize = v))),
                 Row(L.T("Значки дока"), Ui.Seg(new[] { ("28", 28), ("32", 32), ("36", 36), ("40", 40) }, s.DockIconSize, dark, v => Change(() => s.DockIconSize = v))),
+                Row(L.T("Значок программы"), Ui.Seg(new[] { (L.T("цветной"), "color"), (L.T("чёрно-белый"), "mono") }, s.ProgramIcon, dark, v => Change(() => { s.ProgramIcon = v; AppIcon.Apply(); }))),
                 Row(L.T("Заметки"), Ui.Seg(new[] { (L.T("Бумажные"), "paper"), (L.T("Системные"), "system") }, s.NotesStyle, dark, v => Change(() => { s.NotesStyle = v; Notes.Reload(); })))));
             panel.Children.Add(Group(
                 Wide(L.T("Верхняя полоса"), Ui.Seg(themes, s.TopTheme, dark, v => Change(() => s.TopTheme = v), stretch: true)),
@@ -430,6 +455,7 @@ internal sealed class SettingsPopup : GlassPopup
         {
             // Справка: коротко обо всех командах и возможностях.
             var helpList = new StackPanel { Spacing = 10 };
+            helpList.Children.Add(About(dark));
             (string, (string, string)[])[] helpSections =
             {
                 (L.T("Быстрый поиск"), new[]
@@ -440,6 +466,8 @@ internal sealed class SettingsPopup : GlassPopup
                     (L.T(".pdf счёт"), L.T("то же, но в имени есть слово")),
                     (L.T("d programs .pdf"), L.T("расширение только в папке Programs на диске D (можно слитно: d.programs.pdf)")),
                     (L.T("2*(3+4)"), L.T("калькулятор; Enter копирует ответ")),
+                    (L.T("> команда"), L.T("PowerShell или CMD: что-то делает — без окна, что-то показывает — в терминале; ipconfig, tree, reboot узнаются и без знака")),
+                    (L.T("sudo команда"), L.T("то же, но от имени администратора")),
                     (L.T("g, yt, ai, gpt + запрос"), L.T("поиск в Google, YouTube, вопрос Claude или ChatGPT")),
                     (L.T("Enter / Ctrl+Enter / Shift+Enter"), L.T("открыть / показать в папке / открыть с помощью")),
                     (L.T("Правая кнопка"), L.T("действия: расположение, от имени администратора, свойства, путь")),
@@ -660,6 +688,8 @@ internal sealed class SearchBox
         Selected = 0;
         _menu = -1;
         _hover = null;
+        _enterWaits = false;
+        _shownFor = "";
         _pagedText = null;
         Status = null;
         _rows.Clear();
@@ -679,6 +709,7 @@ internal sealed class SearchBox
     private async Task RunAsync()
     {
         _cancel?.Cancel();
+        _enterWaits = false; // текст изменился — прежнее нажатие Enter не в счёт
         var cancel = _cancel = new CancellationTokenSource();
         string text = Input.Text.Trim();
         List<SearchResult> found = new();
@@ -687,7 +718,7 @@ internal sealed class SearchBox
         if (text.Length > 0)
         {
             int count = Paged ? PageSize : Max;
-            var page = await Task.Run(() => SearchService.ExtPage(text, 0, count));
+            var page = ShellCommands.Explicit(text) ? null : await Task.Run(() => SearchService.ExtPage(text, 0, count));
             if (cancel.IsCancellationRequested) return;
             if (page != null)
             {
@@ -699,6 +730,7 @@ internal sealed class SearchBox
         }
         if (cancel.IsCancellationRequested) return;
         Items = found;
+        _shownFor = text;
         Selected = 0;
         _menu = -1;
         _pagedText = paged;
@@ -707,7 +739,19 @@ internal sealed class SearchBox
         Render();
         Reloaded?.Invoke();
         Updated?.Invoke();
+        if (_enterWaits)
+        {
+            _enterWaits = false;
+            if (Items.Count == 0) return;
+            SearchResult item = Items[0];
+            if (item.Fill != null) { Complete(item.Fill); return; }
+            Close?.Invoke();
+            item.Open();
+        }
     }
+
+    private string _shownFor = "";   // для какого текста показан список
+    private bool _enterWaits;        // Enter нажали раньше, чем пришли результаты
 
     /// <summary>Пришли результаты нового запроса (а не догрузка): список нужно показать с начала.</summary>
     public Action? Reloaded;
@@ -825,8 +869,11 @@ internal sealed class SearchBox
         else if (e.Key == VirtualKey.PageDown && Items.Count > 0) { Select(Selected + 8); e.Handled = true; }
         else if (e.Key == VirtualKey.PageUp && Items.Count > 0) { Select(Selected - 8); e.Handled = true; }
         else if (e.Key == VirtualKey.Application && Items.Count > 0) { ToggleMenu(Math.Min(Selected, Items.Count - 1)); e.Handled = true; }
+        else if (e.Key == VirtualKey.Enter && Items.Count == 0 && Input.Text.Trim().Length > 0) { _enterWaits = Input.Text.Trim() != _shownFor; e.Handled = true; }
         else if (e.Key == VirtualKey.Enter && Items.Count > 0)
         {
+            // Список ещё от прежнего текста: дождёмся нового, иначе выполнилось бы не то, что набрано (например, команда без ключей).
+            if (Input.Text.Trim() != _shownFor) { _enterWaits = true; e.Handled = true; return; }
             SearchResult item = Items[Math.Min(Selected, Items.Count - 1)];
             if (item.Fill != null) { Complete(item.Fill); e.Handled = true; return; }
             bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
@@ -891,7 +938,7 @@ internal sealed class SpotlightPopup : GlassPopup
     private readonly SearchBox _search = new(L.T("Программы, файлы, папки"));
     private readonly StackPanel _panel = new();
     private readonly Border _resultsArea = new() { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(10, 8, 10, 6) };
-    private static string _hintText => L.T("Enter: открыть    Ctrl+Enter: в папке    Shift+Enter: открыть с помощью    f файл    g, ai, yt + запрос    2+2");
+    private static string _hintText => L.T("Enter: открыть    Ctrl+Enter: в папке    Shift+Enter: открыть с помощью    f файл    > команда    g, ai, yt + запрос");
     private readonly TextBlock _hint = Ui.Text(_hintText, 13, false, 0.6);
 
     public SpotlightPopup()

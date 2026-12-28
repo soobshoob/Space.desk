@@ -203,7 +203,8 @@ public sealed class GlassBackdrop : SystemBackdrop
 
 /// <summary>
 /// Полностью прозрачное окно: видно только то, что нарисовано в нём самом.
-/// Приём взят из открытой библиотеки WinUIEx (MIT): прозрачная кисть вместо материала и очистка фона окна.
+/// Переработано из WinUIEx, класс TransparentTintBackdrop (https://github.com/dotMorten/WinUIEx, Copyright (c) 2021 Morten Nielsen, лицензия MIT):
+/// прозрачная кисть вместо материала и очистка фона окна. Текст лицензии — в THIRD-PARTY-LICENSES.txt.
 /// </summary>
 public sealed class TransparentBackdrop : SystemBackdrop
 {
@@ -451,10 +452,10 @@ internal static class Taskbar
     {
         int cmd = show ? SW_SHOWNOACTIVATE : SW_HIDE;
         IntPtr tray = TrayHost.RealTray();
-        if (tray != IntPtr.Zero) ShowWindow(tray, cmd);
+        if (tray != IntPtr.Zero) ShowWindowAsync(tray, cmd);
         IntPtr second = IntPtr.Zero;
         while ((second = FindWindowEx(IntPtr.Zero, second, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
-            ShowWindow(second, cmd);
+            ShowWindowAsync(second, cmd);
     }
 }
 

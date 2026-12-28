@@ -72,7 +72,7 @@ public sealed partial class DockWindow : Window
         SystemBackdrop = _glass;
 
         ImportPinned();
-        _timer.Tick += (_, _) => Tick();
+        _timer.Tick += (_, _) => Alive.Do("док", Tick);
         _slide.Tick += (_, _) => SlideStep();
         Apps.Changed += () => DispatcherQueue.TryEnqueue(() => RefreshApps(force: true));
     }
@@ -484,7 +484,7 @@ public sealed partial class DockWindow : Window
     {
         if (item.Windows.Count == 0) { Launcher.OpenLaunchString(item.Launch); return; }
         int index = item.Windows.FindIndex(w => w.Hwnd == Foreground.Hwnd);
-        if (index >= 0 && item.Windows.Count == 1 && !IsIconic(item.Windows[0].Hwnd)) ShowWindow(item.Windows[0].Hwnd, SW_MINIMIZE);
+        if (index >= 0 && item.Windows.Count == 1 && !IsIconic(item.Windows[0].Hwnd)) ShowWindowAsync(item.Windows[0].Hwnd, SW_MINIMIZE);
         else WindowTracker.Activate(item.Windows[(index + 1) % item.Windows.Count].Hwnd);
     }
 

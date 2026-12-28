@@ -236,7 +236,7 @@ internal class GlassPopup : Window
         IntPtr current = GetForegroundWindow();
         uint me = GetCurrentThreadId();
         uint other = current != IntPtr.Zero ? GetWindowThreadProcessId(current, out _) : 0;
-        if (other != 0 && other != me)
+        if (other != 0 && other != me && Responds(current))
         {
             AttachThreadInput(me, other, true);
             SetForegroundWindow(hwnd);

@@ -136,6 +136,7 @@ internal static class SearchPlugins
         var list = new List<SearchResult>();
         string trimmed = text.Trim();
 
+        list.AddRange(ShellCommands.Rows(text));
         if (Calculator.TryEvaluate(trimmed, out double value))
         {
             string result = Calculator.Format(value);
@@ -382,7 +383,7 @@ internal static class Tiler
         foreach (var (hwnd, monitor) in Loose)
             if (Arrived(hwnd, monitor) && Crowd.GetValueOrDefault(monitor) == 1)
             {
-                ShowWindow(hwnd, 3 /* SW_MAXIMIZE */);
+                ShowWindowAsync(hwnd, 3 /* SW_MAXIMIZE */);
                 Log.Write("Плитки: окно одно на экране, развёрнуто: " + ClassOf(hwnd));
             }
         foreach (var (monitor, list) in byMonitor)
@@ -509,6 +510,7 @@ internal static class Tiler
         {
             IntPtr hwnd = windows[i];
             RECT c = cells[i];
+            if (!Responds(hwnd)) { Applied.Remove(monitor); continue; } // программа занята: поставим на место, когда ответит
             if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
             // У окон Windows есть невидимая рамка: учитываем её, чтобы видимые края встали точно в ячейку.
             GetWindowRect(hwnd, out RECT outer);

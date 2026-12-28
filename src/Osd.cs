@@ -23,12 +23,12 @@ internal static class Osd
     {
         if (_timer != null) return;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        _timer.Tick += (_, _) => PollVolume();
+        _timer.Tick += (_, _) => Alive.Do("громкость", PollVolume);
         _timer.Start();
 
         // Системный индикатор громкости и яркости Windows: сворачиваем его, как только он появляется.
         _hider = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
-        _hider.Tick += (_, _) => { HideNative(); HideBanner(); };
+        _hider.Tick += (_, _) => { Alive.Do("системный индикатор", HideNative); Alive.Do("баннер уведомлений", HideBanner); };
         _hider.Start();
         Hotkey.LockKey += vk => Show(new OsdState { Kind = "lock", Key = vk, On = (GetKeyState(vk) & 1) != 0 });
 
@@ -71,7 +71,7 @@ internal static class Osd
                 GetWindowRect(hwnd, out RECT r);
                 double scale = PanelWindow.ScaleOf(hwnd);
                 if (r.Width <= 0 || r.Width > 420 * scale || r.Height > 150 * scale) continue;
-                ShowWindow(hwnd, SW_MINIMIZE);
+                ShowWindowAsync(hwnd, SW_MINIMIZE);
                 if (_native != hwnd) { _native = hwnd; Log.Write($"Системный индикатор громкости свёрнут (окно {r.Width}×{r.Height})"); }
             }
         }
@@ -112,7 +112,7 @@ internal static class Osd
     {
         _hider?.Stop();
         if (_banner != IntPtr.Zero) SetWindowPos(_banner, IntPtr.Zero, _bannerRect.Left, _bannerRect.Top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | 0x4000);
-        if (_native != IntPtr.Zero) ShowWindow(_native, SW_RESTORE);
+        if (_native != IntPtr.Zero) ShowWindowAsync(_native, SW_RESTORE);
         _timer?.Stop();
         try { _watcher?.Stop(); _watcher?.Dispose(); } catch { }
     }

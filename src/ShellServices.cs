@@ -298,8 +298,12 @@ internal static class Launcher
 {
     public static void Open(string target, string arguments = "")
     {
-        try { Process.Start(new ProcessStartInfo(target, arguments) { UseShellExecute = true }); }
-        catch (Exception ex) { Log.Write("Запуск " + target + " " + arguments + ": " + ex.Message); }
+        // В фоне: сетевой диск или запрос прав администратора могут задержать запуск надолго.
+        _ = Task.Run(() =>
+        {
+            try { Process.Start(new ProcessStartInfo(target, arguments) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Write("Запуск " + target + " " + arguments + ": " + ex.Message); }
+        });
     }
 
     /// <summary>Запуск по строке из настроек: shell:… открывается через Проводник, остальное — напрямую.</summary>
@@ -378,8 +382,11 @@ internal static class Launcher
     /// <summary>Запуск с повышением прав: Windows покажет свой запрос подтверждения.</summary>
     public static void OpenAsAdmin(string target)
     {
-        try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, Verb = "runas" }); }
-        catch (Exception ex) { Log.Write("Запуск от имени администратора " + target + ": " + ex.Message); }
+        _ = Task.Run(() =>
+        {
+            try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, Verb = "runas" }); }
+            catch (Exception ex) { Log.Write("Запуск от имени администратора " + target + ": " + ex.Message); }
+        });
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -507,8 +514,18 @@ internal static class WindowTracker
         return (exe, aumid);
     }
 
-    public static void Activate(IntPtr hwnd)
+    public static void Activate(IntPtr hwnd) => Alive.Do("показ окна " + ClassOf(hwnd), () => Show(hwnd));
+
+    private static void Show(IntPtr hwnd)
     {
+        if (!Responds(hwnd))
+        {
+            // Программа зависла: просим показать окно, но не ждём ответа.
+            ShowWindowAsync(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+            SetForegroundWindow(hwnd);
+            Log.Write("Окна: программа не отвечает, " + ClassOf(hwnd));
+            return;
+        }
         if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
         GlassPopup.ForceForeground(hwnd);
         Raise(hwnd);
@@ -529,7 +546,7 @@ internal static class WindowTracker
     {
         TopGuard.Tick();
         if ((GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() & 0x8) != 0) return; // оно и так сверху
-        const uint Keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        const uint Keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x4000 /* SWP_ASYNCWINDOWPOS */;
         SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, Keep);
         SetWindowPos(hwnd, new IntPtr(-2), 0, 0, 0, 0, Keep);
         if (GetForegroundWindow() != hwnd) Log.Write("Окна: Windows не сделала окно активным, поднято без этого: " + ClassOf(hwnd) + "; активно " + ClassOf(GetForegroundWindow()));
@@ -892,6 +909,7 @@ internal static class SearchService
         var results = new List<SearchResult>();
         string[] tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (tokens.Length == 0) return results;
+        if (ShellCommands.Explicit(text)) return ShellCommands.Rows(text);
         results.AddRange(SearchPlugins.Before(text));
 
         // Затем программы.

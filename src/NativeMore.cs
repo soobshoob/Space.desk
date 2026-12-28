@@ -103,6 +103,13 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern UIntPtr SetTimer(IntPtr hwnd, UIntPtr id, uint ms, IntPtr proc);
     [DllImport("user32.dll")] public static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hwnd);
+    /// <summary>То же, что ShowWindow, но не ждёт чужую программу.</summary>
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+
+    /// <summary>Отвечает ли окно. Перед вызовами, которые ждут чужую программу: если она зависла, вместе с ней зависла бы и оболочка.</summary>
+    public static bool Responds(IntPtr hwnd) => SendMessageTimeout(hwnd, 0 /* WM_NULL */, IntPtr.Zero, IntPtr.Zero, 0x0002 /* SMTO_ABORTIFHUNG */, 120, out _) != IntPtr.Zero;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MARGINS { public int Left, Right, Top, Bottom; }

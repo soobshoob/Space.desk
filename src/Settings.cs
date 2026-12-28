@@ -47,6 +47,7 @@ public sealed class Settings
     public int DockIconSize { get; set; } = 36;             // размер значков дока
     public string DockScreens { get; set; } = "primary";   // primary | cursor | all
     public bool SpotlightAtCursor { get; set; } = true;
+    public string ProgramIcon { get; set; } = "color"; // значок самой программы: color | mono
     public string ToastMode { get; set; } = "on";     // on — показывать, dnd — не беспокоить, off — выключены
     public DateTime? ToastUntil { get; set; }         // когда вернуть on; null — без срока
     public int ToastChoice { get; set; }              // выбранный срок, чтобы подсветить его в меню

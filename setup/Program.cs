@@ -18,7 +18,7 @@ namespace SpaceDeskSetup
     internal static class Program
     {
         private const string AppName = "Space.desk";
-        private const string Version = "1.9.0";
+        private const string Version = "1.10.0";
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Space.desk";
 
@@ -45,7 +45,9 @@ namespace SpaceDeskSetup
             Application.EnableVisualStyles();
             DialogResult answer = MessageBox.Show(
                 T("Install Space.desk " + Version + " for the current user?\n\nFolder: ", "Встановити Space.desk " + Version + " для поточного користувача?\n\nПапка: ") + InstallDir +
-                T("\n\nThe shell will start with Windows. You can turn this off in its settings.", "\n\nОболонка запускатиметься разом із Windows. Це можна вимкнути в її параметрах."),
+                T("\n\nThe shell will start with Windows. You can turn this off in its settings.", "\n\nОболонка запускатиметься разом із Windows. Це можна вимкнути в її параметрах.") +
+                T("\n\nFree to use, not for sale. By installing you accept the license: LICENSE.md in that folder and at github.com/soobshoob/Space.desk.",
+                  "\n\nКористуватися можна безкоштовно, продавати не можна. Встановлюючи, ви приймаєте ліцензію: LICENSE.uk.md у цій папці та на github.com/soobshoob/Space.desk."),
                 AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
             if (answer != DialogResult.OK) return;
 

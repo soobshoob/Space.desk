@@ -21,11 +21,19 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
     <OutputPath>..\dist\</OutputPath>
-    <Version>1.9.0</Version>
+    <Version>1.10.0</Version>
+    <Authors>soobshoob</Authors>
+    <Copyright>soobshoob, 2026. Terms: LICENSE.md</Copyright>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.*" />
-    <PackageReference Include="System.Management" Version="10.*" />
+    <!-- Версии закреплены: они же перечислены в THIRD-PARTY-LICENSES.txt. Меняя версию, обновите и тот файл. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <PackageReference Include="System.Management" Version="10.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Значки семьи Space и лицензии лежат рядом с программой: и в установщике, и в портативном архиве. -->
+    <None Include="..\brand\*.*" Link="brand\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\LICENSE.md;..\LICENSE.uk.md;..\THIRD-PARTY-LICENSES.txt" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- Установщик: собирается, когда рядом с проектом лежит файл make-setup.flag. Итог: release\Space.desk-Setup.exe -->
   <Target Name="MakeSetup" AfterTargets="Build" Condition="Exists('..\make-setup.flag')">
