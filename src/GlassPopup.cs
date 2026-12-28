@@ -228,7 +228,7 @@ internal class GlassPopup : Window
             ForegroundOnce(hwnd);
             keybd_event(0x12, 0, 2, UIntPtr.Zero);
         }
-        if (GetForegroundWindow() != hwnd) Log.Write("Панель не смогла стать активным окном");
+        if (GetForegroundWindow() != hwnd) Log.Write("Окно не смогло стать активным: " + ClassOf(hwnd));
     }
 
     private static void ForegroundOnce(IntPtr hwnd)

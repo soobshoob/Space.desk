@@ -28,7 +28,7 @@ internal static class Osd
 
         // Системный индикатор громкости и яркости Windows: сворачиваем его, как только он появляется.
         _hider = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
-        _hider.Tick += (_, _) => HideNative();
+        _hider.Tick += (_, _) => { HideNative(); HideBanner(); };
         _hider.Start();
         Hotkey.LockKey += vk => Show(new OsdState { Kind = "lock", Key = vk, On = (GetKeyState(vk) & 1) != 0 });
 
@@ -78,9 +78,40 @@ internal static class Osd
         catch { }
     }
 
+    // Заголовок окна с баннером уведомления Windows: он зависит от языка системы.
+    private static readonly string[] BannerTitles =
+        { "New notification", "Нове сповіщення", "Новое уведомление", "Neue Benachrichtigung", "Nowe powiadomienie" };
+    private const int Away = -32000;
+    private static IntPtr _banner;
+    private static RECT _bannerRect;
+
+    /// <summary>
+    /// Уведомление уже показано своей карточкой, поэтому баннер Windows уводим за край экрана. Само уведомление остаётся в центре уведомлений.
+    /// Если оболочка не может читать уведомления, баннеры не трогаем: иначе они пропали бы совсем.
+    /// </summary>
+    private static void HideBanner()
+    {
+        if (!Toasts.Healthy) return;
+        try
+        {
+            foreach (string title in BannerTitles)
+            {
+                IntPtr hwnd = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Windows.UI.Core.CoreWindow", title);
+                if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || hwnd == GetForegroundWindow()) continue;
+                GetWindowRect(hwnd, out RECT r);
+                if (r.Left <= Away + 10 || r.Width <= 0) continue;
+                _bannerRect = r;
+                SetWindowPos(hwnd, IntPtr.Zero, Away, Away, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | 0x4000 /* SWP_ASYNCWINDOWPOS */);
+                if (_banner != hwnd) { _banner = hwnd; Log.Write("Уведомления: баннер Windows убран с экрана"); }
+            }
+        }
+        catch { }
+    }
+
     public static void Stop()
     {
         _hider?.Stop();
+        if (_banner != IntPtr.Zero) SetWindowPos(_banner, IntPtr.Zero, _bannerRect.Left, _bannerRect.Top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | 0x4000);
         if (_native != IntPtr.Zero) ShowWindow(_native, SW_RESTORE);
         _timer?.Stop();
         try { _watcher?.Stop(); _watcher?.Dispose(); } catch { }

@@ -532,7 +532,7 @@ internal sealed class SettingsPopup : GlassPopup
             rows.Add(Row("Мова / Language", Ui.Seg(new[] { ("Українська", "uk"), ("English", "en") }, s.Language, dark, v => Change(() => { s.Language = v; L.Apply(); }))));
             rows.Add(Row(L.T("Поиск на мониторе с курсором"), Switch(s.SpotlightAtCursor, v => Change(() => s.SpotlightAtCursor = v))));
             rows.Add(Row(L.T("Предпросмотр файлов в поиске"), Switch(s.SpotlightPreview, v => Change(() => s.SpotlightPreview = v))));
-            rows.Add(Row(L.T("Уведомления в стиле оболочки"), Switch(s.OwnToasts, v => Change(() => s.OwnToasts = v))));
+            rows.Add(Row(L.T("Уведомления в стиле оболочки"), Switch(!ToastMode.Off, v => Change(() => ToastMode.Set(v ? "on" : "off")))));
             var toastLinks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             toastLinks.Children.Add(Ui.Flat(Ui.Text(L.T("Пример"), 13), Toasts.Example, 12, 10, 5));
             toastLinks.Children.Add(Ui.Flat(Ui.Text(L.T("Открыть настройку"), 13), () => { HidePopup(); Toasts.OpenSettings(); }, 12, 10, 5));

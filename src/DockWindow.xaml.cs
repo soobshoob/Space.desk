@@ -425,6 +425,10 @@ public sealed partial class DockWindow : Window
         menu.Items.Add(pin);
         if (running)
         {
+            string exe = item.Windows[0].ExePath;
+            var wide = new ToggleMenuFlyoutItem { Text = L.T("Не делить экран плитками"), IsChecked = Tiler.IsWide(item.Key, exe) };
+            wide.Click += (_, _) => Tiler.SetWide(item.Key, wide.IsChecked);
+            menu.Items.Add(wide);
             var close = new MenuFlyoutItem { Text = item.Windows.Count > 1 ? L.T("Закрыть все окна") : L.T("Закрыть окно") };
             close.Click += (_, _) => { foreach (WinInfo w in item.Windows) PostMessage(w.Hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); };
             menu.Items.Add(close);

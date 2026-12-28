@@ -37,7 +37,7 @@ internal static class Toasts
     public static void Start()
     {
         _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _poll.Tick += async (_, _) => { Hint(); await PollAsync(); };
+        _poll.Tick += async (_, _) => { ToastMode.Tick(); Hint(); await PollAsync(); };
         _poll.Start();
         Touchpad.OverToast = SwipeAt;
     }
@@ -45,14 +45,19 @@ internal static class Toasts
     /// <summary>Один раз подсказать, что в самой Windows уведомления выключены.</summary>
     private static void Hint()
     {
-        if (App.Settings.OwnToasts && !WindowsEnabled && !App.Settings.ToastsHinted)
+        if (!ToastMode.Off && !WindowsEnabled && !App.Settings.ToastsHinted)
         {
             App.Settings.ToastsHinted = true;
             App.Settings.Save();
             Show(new ToastData(0, "", "Space.desk", L.T("Уведомления Windows выключены"),
-                L.T("Нажмите и включите «Уведомления» и «Не беспокоить»: стандартных баннеров не будет, а сообщения появятся здесь."), DateTime.Now, OpenSettings));
+                L.T("Нажмите и включите «Уведомления»: сообщения появятся здесь, а баннеры Windows оболочка спрячет."), DateTime.Now, OpenSettings));
         }
     }
+
+    private static DateTime _readAt = DateTime.MinValue;
+
+    /// <summary>Уведомления читаются (или выключены в оболочке нарочно), значит баннеры Windows не нужны.</summary>
+    public static bool Healthy => ToastMode.Off || (DateTime.Now - _readAt).TotalSeconds < 10;
 
     /// <summary>Включены ли уведомления в Windows вообще. Если нет, программы их просто не присылают.</summary>
     public static bool WindowsEnabled
@@ -73,18 +78,20 @@ internal static class Toasts
 
     private static async Task PollAsync()
     {
-        if (_busy || !App.Settings.OwnToasts) return;
+        if (_busy || ToastMode.Off) return;
         _busy = true;
         try
         {
             List<ToastData> now = _database ? await Task.Run(ToastBase.Read) : await ListenAsync();
             _failures = 0;
+            _readAt = DateTime.Now;
             // При запуске старые уведомления не показываем, только запоминаем.
             List<ToastData> fresh = now.Where(t => Seen.Add(t.Id)).ToList();
             if (_first) { _first = false; Log.Write($"Уведомления: источник — {(_database ? "база Windows" : "служба Windows")}, уже есть {now.Count}, в Windows {(WindowsEnabled ? "включены" : "выключены")}"); return; }
             foreach (ToastData t in fresh.OrderBy(t => t.Time))
             {
                 if (DateTime.Now - t.Time > TimeSpan.FromMinutes(2)) continue;
+                if (ToastMode.Quiet) { ToastMode.Missed(t.App); continue; }
                 // Фильм или игра на весь экран: не мешаем, уведомление останется в центре уведомлений.
                 if (Saver.Running || (Foreground.IsFullscreen && !RemoteDesk.Active)) { Log.Write("Уведомления: пропущено, полный экран — " + t.App); continue; }
                 Show(t);
@@ -134,6 +141,14 @@ internal static class Toasts
         if (app.Length == 0 && aumid.Length > 0) app = aumid.Substring(aumid.LastIndexOf('!') + 1);
         string title = lines.Count > 0 ? lines[0].Trim() : app;
         return new ToastData(id, aumid, app, title, string.Join("\n", lines.Skip(1)).Trim(), time);
+    }
+
+    /// <summary>После «выключены»: всё, что накопилось, только запомнить, не показывать.</summary>
+    internal static void Forgive() => _first = true;
+
+    internal static void ClearAll()
+    {
+        foreach (ToastCard card in Cards.ToList()) card.Leave(1, 0);
     }
 
     // ---------- показ ----------
@@ -509,5 +524,143 @@ internal static class ToastBase
         }
         catch { } // незнакомый вид — покажем хотя бы название программы
         return lines;
+    }
+}
+
+/// <summary>
+/// Показывать уведомления, не беспокоить или выключить — на время или без срока. Выбор переживает перезапуск.
+/// «Не беспокоить»: карточек нет, но пропущенное считается и потом приходит одной сводкой. «Выключены»: оболочка их не смотрит вовсе.
+/// </summary>
+internal static class ToastMode
+{
+    public const int Morning = -2, Forever = -1;
+    private const int MorningHour = 8;
+    private static readonly Dictionary<string, int> _missed = new();
+
+    public static bool Quiet => App.Settings.ToastMode == "dnd";
+    public static bool Off => App.Settings.ToastMode == "off";
+    public static bool On => !Quiet && !Off;
+
+    public static void Set(string mode, int minutes = Forever)
+    {
+        Settings s = App.Settings;
+        bool wasOff = Off;
+        s.ToastMode = mode;
+        s.ToastChoice = mode == "on" ? 0 : minutes;
+        s.ToastUntil = mode == "on" || minutes == Forever ? null
+            : minutes == Morning ? (DateTime.Now.Hour < MorningHour ? DateTime.Today : DateTime.Today.AddDays(1)).AddHours(MorningHour)
+            : DateTime.Now.AddMinutes(minutes);
+        s.Save();
+        Log.Write("Уведомления: режим " + mode + (s.ToastUntil is DateTime until ? " до " + until.ToString("dd.MM HH:mm") : ""));
+        if (wasOff && mode != "off") Toasts.Forgive();
+        if (mode == "off") _missed.Clear();
+        if (mode != "on") Toasts.ClearAll();
+        else Summary();
+    }
+
+    /// <summary>Срок вышел — возвращаем уведомления.</summary>
+    public static void Tick()
+    {
+        if (!On && App.Settings.ToastUntil is DateTime until && DateTime.Now >= until) Set("on");
+    }
+
+    public static void Missed(string app)
+    {
+        _missed.TryGetValue(app, out int count);
+        _missed[app] = count + 1;
+    }
+
+    private static void Summary()
+    {
+        if (_missed.Count == 0) return;
+        string apps = string.Join(", ", _missed.OrderByDescending(m => m.Value).Select(m => m.Key + " " + m.Value));
+        int total = _missed.Values.Sum();
+        _missed.Clear();
+        Toasts.Show(new ToastData(0, "", "Space.desk", L.T("Пропущено уведомлений: ") + total, apps, DateTime.Now, () => Launcher.Open("ms-actioncenter:")));
+    }
+
+    public static string Describe()
+    {
+        if (On) return Toasts.WindowsEnabled ? L.T("включены") : L.T("выключены в Windows");
+        string mode = Quiet ? L.T("не беспокоить") : L.T("выключены");
+        return mode + ", " + (App.Settings.ToastUntil is DateTime until ? L.T("до ") + until.ToString("HH:mm") : L.T("без срока"));
+    }
+
+    public static string Glyph => On ? "\uEA8F" : "\uE7ED";
+}
+
+/// <summary>Меню уведомлений: открывается с плитки в быстрой панели.</summary>
+internal sealed class ToastPopup : GlassPopup
+{
+    private RECT _anchor;
+
+    public void Toggle(RECT anchor, bool dark)
+    {
+        if (!BeginToggle(dark)) return;
+        _anchor = anchor;
+        Build(dark);
+    }
+
+    private void Build(bool dark)
+    {
+        Ui.Dark = dark;
+        var panel = new StackPanel { Spacing = 12, Padding = new Thickness(14) };
+        var head = new Grid { ColumnSpacing = 10 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.Children.Add(Ui.Icon(ToastMode.Glyph, 18));
+        var names = new StackPanel();
+        names.Children.Add(Ui.Text(L.T("Уведомления"), 16, true));
+        names.Children.Add(Ui.Text(ToastMode.Describe(), 13, false, 0.65));
+        Grid.SetColumn(names, 1);
+        head.Children.Add(names);
+        panel.Children.Add(head);
+
+        Button on = Ui.Pill(L.T("Показывать"), ToastMode.On, dark, () => { ToastMode.Set("on"); Build(dark); });
+        on.HorizontalAlignment = HorizontalAlignment.Stretch;
+        panel.Children.Add(on);
+
+        Section(panel, "dnd", L.T("Не беспокоить"), L.T("Карточек не будет, потом придёт сводка пропущенного."), dark);
+        Section(panel, "off", L.T("Выключить"), L.T("Оболочка их не показывает и не считает."), dark);
+
+        panel.Children.Add(Ui.Divider());
+        if (!Toasts.WindowsEnabled)
+        {
+            TextBlock note = Ui.Text(L.T("В самой Windows уведомления выключены, поэтому программы их не присылают."), 13, false, 0.65);
+            note.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(note);
+        }
+        panel.Children.Add(Ui.Row("\uE713", L.T("Уведомления в Windows"), L.T("открыть"), () => { HidePopup(); Toasts.OpenSettings(); }));
+        Present(panel, 330, 420, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
+    }
+
+    private void Section(StackPanel panel, string mode, string title, string hint, bool dark)
+    {
+        var box = new StackPanel { Spacing = 6 };
+        box.Children.Add(Ui.Text(title, 14, true));
+        TextBlock small = Ui.Text(hint, 12.5, false, 0.65);
+        small.TextWrapping = TextWrapping.Wrap;
+        box.Children.Add(small);
+
+        (string label, int minutes)[] options = { (L.T("30 мин"), 30), (L.T("1 час"), 60), (L.T("2 часа"), 120), (L.T("4 часа"), 240), (L.T("До утра"), ToastMode.Morning), (L.T("Без срока"), ToastMode.Forever) };
+        var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+        for (int i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition());
+        grid.RowDefinitions.Add(new RowDefinition());
+        for (int i = 0; i < options.Length; i++)
+        {
+            int minutes = options[i].minutes;
+            bool selected = App.Settings.ToastMode == mode && App.Settings.ToastChoice == minutes;
+            // Повторное нажатие на выбранный срок возвращает уведомления.
+            Button pill = Ui.Pill(options[i].label, selected, dark, () => { ToastMode.Set(selected ? "on" : mode, minutes); Build(dark); });
+            pill.HorizontalAlignment = HorizontalAlignment.Stretch;
+            pill.Padding = new Thickness(4, 0, 4, 0);
+            if (minutes == ToastMode.Morning) ToolTipService.SetToolTip(pill, L.T("до ") + "08:00");
+            Grid.SetColumn(pill, i % 3);
+            Grid.SetRow(pill, i / 3);
+            grid.Children.Add(pill);
+        }
+        box.Children.Add(grid);
+        panel.Children.Add(box);
     }
 }

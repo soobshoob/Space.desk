@@ -20,6 +20,7 @@ public partial class App : Application
     // Всплывающие панели создаются при первом обращении.
     private static UserPopup? _user;
     private static CaffeinePopup? _caffeine;
+    private static ToastPopup? _toastMenu;
     private static SettingsPopup? _settings;
     private static AiPopup? _ai;
     private static StartPopup? _start;
@@ -55,6 +56,7 @@ public partial class App : Application
     internal static bool StackOpen => _stack?.IsOpen == true;
     internal static UserPopup UserPopup => _user ??= new();
     internal static CaffeinePopup CaffeinePopup => _caffeine ??= new();
+    internal static ToastPopup ToastPopup => _toastMenu ??= new();
     internal static SettingsPopup SettingsPopup => _settings ??= new();
     internal static AiPopup AiPopup => _ai ??= new();
     internal static StartPopup StartPopup => _start ??= new();
@@ -121,7 +123,7 @@ public partial class App : Application
 
         // Плитки окон: проверяем, не появилось ли новое окно
         var tiles = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
-        tiles.Tick += (_, _) => Tiler.Tick();
+        tiles.Tick += (_, _) => { TopGuard.Tick(); Tiler.Tick(); };
         tiles.Start();
         _tiles = tiles;
 
@@ -232,6 +234,7 @@ public partial class App : Application
         if (Dock != null) yield return ("dock", Dock);
         if (_user != null) yield return ("user", _user);
         if (_caffeine != null) yield return ("caffeine", _caffeine);
+        if (_toastMenu != null) yield return ("toasts", _toastMenu);
         if (_settings != null) yield return ("settings", _settings);
         if (_ai != null) yield return ("ai", _ai);
         if (_start != null) yield return ("start", _start);

@@ -510,7 +510,29 @@ internal static class WindowTracker
     public static void Activate(IntPtr hwnd)
     {
         if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-        SetForegroundWindow(hwnd);
+        GlassPopup.ForceForeground(hwnd);
+        Raise(hwnd);
+    }
+
+    /// <summary>Обычное окно программы, не «поверх всех».</summary>
+    public static bool IsOrdinary(IntPtr hwnd)
+    {
+        try { return (GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() & 0x8) == 0 && Describe(hwnd) != null; }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Кладёт окно выше остальных обычных, даже если Windows отказалась сделать его активным: ненадолго ставит и сразу снимает «поверх всех».
+    /// Большие окна, которые мешают сверху, перед этим теряют такую пометку.
+    /// </summary>
+    public static void Raise(IntPtr hwnd)
+    {
+        TopGuard.Tick();
+        if ((GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() & 0x8) != 0) return; // оно и так сверху
+        const uint Keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, Keep);
+        SetWindowPos(hwnd, new IntPtr(-2), 0, 0, 0, 0, Keep);
+        if (GetForegroundWindow() != hwnd) Log.Write("Окна: Windows не сделала окно активным, поднято без этого: " + ClassOf(hwnd) + "; активно " + ClassOf(GetForegroundWindow()));
     }
 }
 

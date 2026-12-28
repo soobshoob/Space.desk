@@ -307,8 +307,7 @@ internal sealed class QuickPopup : GlassPopup
         var tiles = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
         tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        tiles.RowDefinitions.Add(new RowDefinition());
-        tiles.RowDefinitions.Add(new RowDefinition());
+        for (int i = 0; i < 3; i++) tiles.RowDefinitions.Add(new RowDefinition());
         bool wifiOn = Wireless.WifiOn == true, btOn = Wireless.BluetoothOn == true;
         Button wifi = Tile("\uE701", "Wi-Fi", Wireless.WifiOn == null ? L.T("нет модуля") : wifiOn ? (Wireless.Ssid.Length > 0 ? Wireless.Ssid : L.T("включён")) : L.T("выключен"), wifiOn, dark,
             async () => { await Wireless.SetAsync(true, !wifiOn); await Task.Delay(700); await RefreshAsync(dark); });
@@ -331,6 +330,11 @@ internal sealed class QuickPopup : GlassPopup
         tiles.Children.Add(bluetooth);
         tiles.Children.Add(awake);
         tiles.Children.Add(battery);
+        // Уведомления: здесь только состояние, сроки выбираются в меню.
+        Button toasts = Tile(ToastMode.Glyph, L.T("Уведомления"), ToastMode.Describe(), !ToastMode.On, dark, () => { HidePopup(); App.ToastPopup.Toggle(_anchor, dark); });
+        Grid.SetRow(toasts, 2);
+        Grid.SetColumnSpan(toasts, 2);
+        tiles.Children.Add(toasts);
         panel.Children.Add(tiles);
 
         // Громкость

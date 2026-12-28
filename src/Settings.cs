@@ -21,6 +21,7 @@ public sealed class Settings
     public string ClockPlace { get; set; } = "right";               // right | center
     public string ClockFormat { get; set; } = "ddd d MMM  HH:mm";   // формат даты и времени в полосе
     public string Tiling { get; set; } = "off";      // off | auto | columns | rows | master | spiral
+    public System.Collections.Generic.Dictionary<string, bool> WideApps { get; set; } = new(StringComparer.OrdinalIgnoreCase); // выбор «не делить экран» по программам
     public int TileGap { get; set; } = 4;
     public bool LiquidGlass { get; set; } = true;
     public bool WinKeyStart { get; set; } = true;
@@ -46,7 +47,9 @@ public sealed class Settings
     public int DockIconSize { get; set; } = 36;             // размер значков дока
     public string DockScreens { get; set; } = "primary";   // primary | cursor | all
     public bool SpotlightAtCursor { get; set; } = true;
-    public bool OwnToasts { get; set; } = true;       // уведомления Windows — своими карточками
+    public string ToastMode { get; set; } = "on";     // on — показывать, dnd — не беспокоить, off — выключены
+    public DateTime? ToastUntil { get; set; }         // когда вернуть on; null — без срока
+    public int ToastChoice { get; set; }              // выбранный срок, чтобы подсветить его в меню
     public bool ToastsHinted { get; set; } = false;   // подсказка про настройку Windows уже показана
     public bool SpotlightPreview { get; set; } = true;   // предпросмотр файла справа в быстром поиске
     public bool WallpaperAuto { get; set; } = false;

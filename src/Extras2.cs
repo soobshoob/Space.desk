@@ -197,8 +197,7 @@ internal sealed class AltTabPopup : GlassPopup
         IntPtr target = _selected >= 0 && _selected < _windows.Count ? _windows[_selected].Hwnd : IntPtr.Zero;
         HidePopup();
         if (target == IntPtr.Zero) return;
-        if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
-        ForceForeground(target);
+        WindowTracker.Activate(target);
     }
 
     public void Cancel() { if (IsOpen) HidePopup(); }
