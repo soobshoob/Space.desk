@@ -121,6 +121,12 @@ public partial class App : Application
         Notes.Load();
 
         // Обои по времени суток: проверяем раз в минуту
+        // Окна оболочки нельзя сворачивать: если их свернула другая программа («свернуть все окна»,
+        // управление экраном и т. п.), они сразу возвращаются на место.
+        _unfold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _unfold.Tick += (_, _) => Unfold();
+        _unfold.Start();
+
         var wall = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         wall.Tick += (_, _) => Wallpaper.Tick();
 
@@ -184,6 +190,26 @@ public partial class App : Application
             dock.ApplySettings();
         }
         foreach (DockWindow dock in ExtraDocks) dock.ApplySettings();
+    }
+
+    private static DispatcherTimer? _unfold;
+    private static DateTime _unfoldLogged = DateTime.MinValue;
+
+    private static void Unfold()
+    {
+        try
+        {
+            foreach (var (name, window) in AllWindows().ToList())
+            {
+                IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+                if (hwnd == IntPtr.Zero || !GlassShell.Native.IsIconic(hwnd)) continue;
+                GlassShell.Native.ShowWindow(hwnd, 4 /* SW_SHOWNOACTIVATE: вернуть прежние место и размер, не забирая ввод */);
+                // Всплывающая панель, которая сейчас закрыта, остаётся спрятанной.
+                if (window is GlassPopup popup && !popup.IsOpen) window.AppWindow.Hide();
+                if ((DateTime.Now - _unfoldLogged).TotalSeconds > 5) { _unfoldLogged = DateTime.Now; Log.Write("Окна: «" + name + "» было свёрнуто другой программой — возвращено"); }
+            }
+        }
+        catch (Exception ex) { Log.Write("Окна, возврат свёрнутых: " + ex.Message); }
     }
 
     /// <summary>Все окна оболочки с именами — для отладочных снимков.</summary>
