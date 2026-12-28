@@ -233,6 +233,11 @@ internal static class Tiler
     private static readonly Dictionary<IntPtr, RECT> Placed = new();   // окно → где оно оказалось после расстановки
     private static readonly Dictionary<IntPtr, (int W, int H)> Least = new(); // окно → меньше чего оно не сжимается (узнаём на деле)
     private static readonly HashSet<IntPtr> Wide = new();
+    private static readonly Dictionary<IntPtr, List<IntPtr>> Zoomed = new(); // монитор → развёрнутые окна, которых плитки не касаются
+    private static readonly Dictionary<IntPtr, IntPtr> Loose = new();        // широкое окно на горизонтальном экране → монитор
+    private static readonly Dictionary<IntPtr, int> Crowd = new();           // монитор → сколько на нём видимых окон
+    private static readonly Dictionary<IntPtr, IntPtr> Home = new();         // окно → монитор, где его видели в прошлый раз
+    private static bool _known;
     private static DateTime _mouseAt = DateTime.MinValue;
 
     [System.Runtime.InteropServices.DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
@@ -260,28 +265,46 @@ internal static class Tiler
         Applied.Clear();
     }
 
+    /// <summary>
+    /// Настоящий полный экран (видео, F11, удалённый стол): окно без рамки закрывает весь монитор.
+    /// Обычное окно тоже может занять монитор целиком — там, где нет ни полосы, ни панели задач.
+    /// </summary>
+    public static bool IsFullscreen(IntPtr hwnd, RECT bounds, RECT screen) =>
+        (GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64() & WS_THICKFRAME) == 0 && !IsZoomed(hwnd)
+        && bounds.Left <= screen.Left && bounds.Top <= screen.Top && bounds.Right >= screen.Right && bounds.Bottom >= screen.Bottom;
+
     /// <summary>Окна, которые участвуют в расстановке, по мониторам. Заодно отмечает те, которым нужна вся ширина.</summary>
     private static Dictionary<IntPtr, List<IntPtr>> Collect(bool zoomed)
     {
-        Wide.Clear();
+        Wide.Clear(); Zoomed.Clear(); Loose.Clear(); Crowd.Clear();
         var byMonitor = new Dictionary<IntPtr, List<IntPtr>>();
         foreach (WinInfo w in WindowTracker.Snapshot())
         {
             if (IsIconic(w.Hwnd)) continue;
             bool big = IsZoomed(w.Hwnd);
-            if (big && !zoomed) continue; // развернул сам — значит, так и нужно
             long style = GetWindowLongPtr(w.Hwnd, GWL_STYLE).ToInt64();
             IntPtr monitor = MonitorFromWindow(w.Hwnd, 2);
+            if ((style & (WS_THICKFRAME | WS_MAXIMIZEBOX)) != 0) Crowd[monitor] = Crowd.GetValueOrDefault(monitor) + 1; // мелкие служебные окошки не в счёт
+            if (big && !zoomed) // развернул сам — значит, так и нужно
+            {
+                if (!Zoomed.TryGetValue(monitor, out var full)) Zoomed[monitor] = full = new List<IntPtr>();
+                full.Add(w.Hwnd);
+                continue;
+            }
             MONITORINFO info = InfoOf(monitor);
             RECT bounds = BoundsOf(w.Hwnd);
-            if (!big && bounds.Left <= info.rcMonitor.Left && bounds.Top <= info.rcMonitor.Top && bounds.Right >= info.rcMonitor.Right && bounds.Bottom >= info.rcMonitor.Bottom) continue; // полный экран
+            if (IsFullscreen(w.Hwnd, bounds, info.rcMonitor)) continue;
             bool portrait = info.rcWork.Height > info.rcWork.Width;
 
             // Окно без изменяемой рамки, но с кнопкой «развернуть»: программа сама держит пропорции (так делает TRACE).
             bool rigid = (style & WS_THICKFRAME) == 0;
             if (rigid && ((style & WS_MAXIMIZEBOX) == 0 || bounds.Width < 700 * ScaleOf(monitor))) continue;
             bool wide = rigid || IsWide(w.Key, w.ExePath);
-            if (!portrait && (wide || (Least.TryGetValue(w.Hwnd, out var least) && least.W > info.rcWork.Width / 2 + Slack))) continue;
+            if (!portrait && (wide || (Least.TryGetValue(w.Hwnd, out var least) && least.W > info.rcWork.Width / 2 + Slack)))
+            {
+                Loose[w.Hwnd] = monitor;
+                continue;
+            }
             if (wide) Wide.Add(w.Hwnd);
             if (!byMonitor.TryGetValue(monitor, out var list)) byMonitor[monitor] = list = new List<IntPtr>();
             list.Add(w.Hwnd);
@@ -302,6 +325,7 @@ internal static class Tiler
         try
         {
             Dictionary<IntPtr, List<IntPtr>> byMonitor = Collect(_force);
+            Settle(byMonitor);
             var alive = new HashSet<IntPtr>(byMonitor.Values.SelectMany(l => l));
             foreach (IntPtr gone in Cell.Keys.Where(h => !alive.Contains(h)).ToList()) { Cell.Remove(gone); Placed.Remove(gone); }
             foreach (IntPtr gone in Least.Keys.Where(h => !IsWindowVisible(h)).ToList()) Least.Remove(gone);
@@ -345,6 +369,30 @@ internal static class Tiler
         }
         catch (Exception ex) { Log.Write("Плитки: " + ex.Message); }
         finally { _force = false; }
+    }
+
+    /// <summary>
+    /// Окна, которые только что появились на мониторе (открыли или перетащили). Широкое окно на пустом горизонтальном экране разворачиваем,
+    /// а на вертикальном под него подвигаются и развёрнутые окна. Дальше размер выбирает пользователь.
+    /// </summary>
+    private static void Settle(Dictionary<IntPtr, List<IntPtr>> byMonitor)
+    {
+        bool Arrived(IntPtr hwnd, IntPtr monitor) => _known && (!Home.TryGetValue(hwnd, out IntPtr was) || was != monitor);
+
+        foreach (var (hwnd, monitor) in Loose)
+            if (Arrived(hwnd, monitor) && Crowd.GetValueOrDefault(monitor) == 1)
+            {
+                ShowWindow(hwnd, 3 /* SW_MAXIMIZE */);
+                Log.Write("Плитки: окно одно на экране, развёрнуто: " + ClassOf(hwnd));
+            }
+        foreach (var (monitor, list) in byMonitor)
+            if (Zoomed.TryGetValue(monitor, out var full) && list.Any(h => Wide.Contains(h) && Arrived(h, monitor)))
+                list.AddRange(full);
+
+        foreach (IntPtr gone in Home.Keys.Where(h => !IsWindowVisible(h)).ToList()) Home.Remove(gone);
+        foreach (var (hwnd, monitor) in Loose) Home[hwnd] = monitor;
+        foreach (var (monitor, list) in byMonitor.Concat(Zoomed)) foreach (IntPtr h in list) Home[h] = monitor;
+        _known = true;
     }
 
     /// <summary>Окно оказалось больше своей ячейки: запоминаем, меньше чего оно не бывает. true — узнали новое.</summary>
@@ -558,9 +606,9 @@ internal static class TopGuard
             {
                 if ((GetWindowLongPtr(w.Hwnd, GWL_EXSTYLE).ToInt64() & 0x8 /* WS_EX_TOPMOST */) == 0 || IsIconic(w.Hwnd)) continue;
                 MONITORINFO info = InfoOf(MonitorFromWindow(w.Hwnd, 2));
-                RECT b = BoundsOf(w.Hwnd), all = info.rcMonitor, work = info.rcWork;
+                RECT b = BoundsOf(w.Hwnd), work = info.rcWork;
                 bool zoomed = IsZoomed(w.Hwnd);
-                if (!zoomed && b.Left <= all.Left && b.Top <= all.Top && b.Right >= all.Right && b.Bottom >= all.Bottom) continue;
+                if (Tiler.IsFullscreen(w.Hwnd, b, info.rcMonitor)) continue;
                 if (!zoomed && (double)b.Width * b.Height < 0.5 * work.Width * work.Height) continue;
                 const uint Keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x4000 /* SWP_ASYNCWINDOWPOS */;
                 SetWindowPos(w.Hwnd, new IntPtr(-2) /* HWND_NOTOPMOST */, 0, 0, 0, 0, Keep);
