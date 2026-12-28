@@ -1,0 +1,1121 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.System;
+using static GlassShell.Native;
+
+namespace GlassShell;
+
+/// <summary>Имя и фотография пользователя Windows.</summary>
+internal static class Profile
+{
+    public static string Name { get; private set; } = Environment.UserName;
+    public static ImageSource? Picture { get; private set; }
+    public static event Action? Changed;
+
+    public static async Task LoadAsync()
+    {
+        try
+        {
+            var users = await User.FindAllAsync();
+            User? user = users.FirstOrDefault();
+            if (user != null)
+            {
+                if (await user.GetPropertyAsync(KnownUserProperties.DisplayName) is string display && display.Length > 0) Name = display;
+                var reference = await user.GetPictureAsync(UserPictureSize.Size208x208);
+                if (reference != null)
+                {
+                    using var stream = await reference.OpenReadAsync();
+                    var bitmap = new BitmapImage();
+                    await bitmap.SetSourceAsync(stream);
+                    Picture = bitmap;
+                }
+            }
+        }
+        catch (Exception ex) { Log.Write("Профиль: " + ex.Message); }
+
+        if (Picture == null)
+        {
+            try
+            {
+                string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
+                string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "..", "Users", "Public", "AccountPictures", sid);
+                dir = System.IO.Path.GetFullPath(dir);
+                if (sid.Length > 0 && Directory.Exists(dir))
+                {
+                    string? file = Directory.GetFiles(dir, "*.*").Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(f => new FileInfo(f).Length).FirstOrDefault();
+                    if (file != null) Picture = new BitmapImage(new Uri(file));
+                }
+            }
+            catch (Exception ex) { Log.Write("Профиль, файл фотографии: " + ex.Message); }
+        }
+        Log.Write("Профиль: имя «" + Name + "», фотография " + (Picture != null ? "есть" : "не найдена"));
+        Changed?.Invoke();
+    }
+
+    public static FrameworkElement Avatar(double size, bool dark)
+    {
+        if (Picture != null)
+            return new Ellipse { Width = size, Height = size, Fill = new ImageBrush { ImageSource = Picture, Stretch = Stretch.UniformToFill } };
+        var grid = new Grid { Width = size, Height = size };
+        grid.Children.Add(new Ellipse { Fill = Ui.Ink(dark) });
+        grid.Children.Add(new TextBlock
+        {
+            Text = Name.Length > 0 ? Name.Substring(0, 1).ToUpper() : "?",
+            FontSize = size * 0.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = Ui.Paper(dark),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return grid;
+    }
+}
+
+/// <summary>Панель профиля: открывается по нажатию на фотографию в верхней полосе.</summary>
+internal sealed class UserPopup : GlassPopup
+{
+    public void Toggle(RECT anchor, bool dark)
+    {
+        if (!BeginToggle(dark)) return;
+        var panel = new StackPanel { Spacing = 10, Padding = new Thickness(14) };
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(4, 2, 4, 2) };
+        head.Children.Add(Profile.Avatar(48, dark));
+        var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        names.Children.Add(Ui.Text(Profile.Name, 16, true));
+        names.Children.Add(Ui.Text(L.T("Учётная запись Windows"), 13, false, 0.65));
+        head.Children.Add(names);
+        panel.Children.Add(head);
+
+        var phone = new StackPanel { Spacing = 8 };
+        phone.Children.Add(Ui.Row("\uE8EA", L.T("Связь с телефоном"), L.T("открыть"), () => { HidePopup(); Launcher.Open("ms-phone:"); }));
+        panel.Children.Add(Ui.Card(phone));
+
+        var rows = new StackPanel();
+        rows.Children.Add(Ui.Row("\uEC32", L.T("Не засыпать"), Caffeine.Describe(), () => { HidePopup(); App.CaffeinePopup.Toggle(anchor, dark); }));
+        rows.Children.Add(Ui.Row("\uE713", L.T("Параметры оболочки"), "", () => { HidePopup(); App.SettingsPopup.Toggle(anchor, dark); }));
+        panel.Children.Add(rows);
+        panel.Children.Add(Ui.Divider());
+
+        // Сеанс и питание: отдельные значки. Всё, кроме блокировки, выполняется со второго нажатия.
+        var power = new Grid { ColumnSpacing = 4 };
+        void Add(string glyph, string title, Action action, bool confirm)
+        {
+            int column = power.ColumnDefinitions.Count;
+            power.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bool armed = false;
+            Button? button = null;
+            button = Ui.Flat(Ui.Icon(glyph, 17), () =>
+            {
+                if (confirm && !armed)
+                {
+                    armed = true;
+                    button!.Background = Ui.Ink(dark);
+                    button.Foreground = Ui.Paper(dark);
+                    ToolTipService.SetToolTip(button, L.T("Нажмите ещё раз: ") + title);
+                    return;
+                }
+                HidePopup();
+                action();
+            }, 14, 0, 0);
+            button.Height = 44;
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.Background = Ui.Press;
+            ToolTipService.SetToolTip(button, title);
+            Grid.SetColumn(button, column);
+            power.Children.Add(button);
+        }
+        Add("\uE72E", L.T("Заблокировать"), () => LockWorkStation(), false);
+        Add("\uF3B1", L.T("Выйти из системы"), () => Launcher.Open("shutdown.exe", "/l"), true);
+        Add("\uE708", L.T("Сон"), () => Launcher.Open("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"), true);
+        Add("\uE72C", L.T("Перезагрузка"), () => Launcher.Open("shutdown.exe", "/r /t 0"), true);
+        Add("\uE7E8", L.T("Выключение"), () => Launcher.Open("shutdown.exe", "/s /t 0"), true);
+        Add("\uE711", L.T("Закрыть оболочку"), App.Quit, true);
+        panel.Children.Add(power);
+
+        Present(panel, 320, 400, (w, h) => Below(anchor, w, h), dark);
+    }
+}
+
+/// <summary>«Не засыпать».</summary>
+internal sealed class CaffeinePopup : GlassPopup
+{
+    private RECT _anchor;
+
+    public void Toggle(RECT anchor, bool dark)
+    {
+        if (!BeginToggle(dark)) return;
+        _anchor = anchor;
+        Build(dark);
+    }
+
+    private void Build(bool dark)
+    {
+        Ui.Dark = dark;
+        var panel = new StackPanel { Spacing = 12, Padding = new Thickness(14) };
+        var head = new Grid { ColumnSpacing = 10 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(Ui.Icon("\uEC32", 18));
+        TextBlock title = Ui.Text(L.T("Не засыпать"), 16, true);
+        Grid.SetColumn(title, 1);
+        head.Children.Add(title);
+        TextBlock state = Ui.Text(Caffeine.Describe(), 13, false, 0.65);
+        Grid.SetColumn(state, 2);
+        head.Children.Add(state);
+        panel.Children.Add(head);
+
+        (string label, int minutes)[] options = { (L.T("Выкл."), 0), (L.T("30 мин"), 30), (L.T("1 час"), 60), (L.T("2 часа"), 120), (L.T("4 часа"), 240), (L.T("Без срока"), -1) };
+        var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+        for (int i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition());
+        grid.RowDefinitions.Add(new RowDefinition());
+        for (int i = 0; i < options.Length; i++)
+        {
+            int minutes = options[i].minutes;
+            Button pill = Ui.Pill(options[i].label, Caffeine.Choice == minutes, dark, () =>
+            {
+                Caffeine.Set(minutes, App.Settings.CaffeineDisplay);
+                Build(dark);
+            });
+            pill.HorizontalAlignment = HorizontalAlignment.Stretch;
+            pill.Padding = new Thickness(4, 0, 4, 0);
+            Grid.SetColumn(pill, i % 3);
+            Grid.SetRow(pill, i / 3);
+            grid.Children.Add(pill);
+        }
+        panel.Children.Add(grid);
+
+        var display = new CheckBox { Content = L.T("Экран тоже не гасить"), IsChecked = App.Settings.CaffeineDisplay };
+        display.Click += (_, _) =>
+        {
+            App.Settings.CaffeineDisplay = display.IsChecked == true;
+            App.Settings.Save();
+            Caffeine.Reapply(App.Settings.CaffeineDisplay);
+        };
+        panel.Children.Add(display);
+        TextBlock note = Ui.Text(L.T("Схема питания Windows не меняется. Когда срок истечёт, всё вернётся само."), 13, false, 0.65);
+        note.TextWrapping = TextWrapping.Wrap;
+        panel.Children.Add(note);
+
+        Present(panel, 310, 230, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
+    }
+}
+
+/// <summary>Параметры оболочки.</summary>
+internal sealed class SettingsPopup : GlassPopup
+{
+    private RECT _anchor;
+    private int _tab;
+
+    public void Toggle(RECT anchor, bool dark)
+    {
+        if (!BeginToggle(dark)) return;
+        _anchor = anchor;
+        Build();
+    }
+
+    private void Change(Action change)
+    {
+        change();
+        App.ApplySettings();
+        Build();
+    }
+
+    /// <summary>Строка параметра: название слева, управление справа.</summary>
+    private static Grid Row(string title, FrameworkElement control, string? hint = null)
+    {
+        var grid = new Grid { ColumnSpacing = 12, MinHeight = 40 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(Ui.Text(title, 13.5));
+        if (hint != null)
+        {
+            TextBlock small = Ui.Text(hint, 11.5, false, 0.55);
+            small.TextWrapping = TextWrapping.Wrap;
+            text.Children.Add(small);
+        }
+        grid.Children.Add(text);
+        control.VerticalAlignment = VerticalAlignment.Center;
+        control.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(control, 1);
+        grid.Children.Add(control);
+        return grid;
+    }
+
+    /// <summary>Строка, где управление занимает всю ширину под названием.</summary>
+    private static StackPanel Wide(string title, FrameworkElement control)
+    {
+        var panel = new StackPanel { Spacing = 6, Padding = new Thickness(0, 8, 0, 8) };
+        panel.Children.Add(Ui.Text(title, 13.5));
+        control.HorizontalAlignment = HorizontalAlignment.Stretch;
+        panel.Children.Add(control);
+        return panel;
+    }
+
+    private ToggleSwitch Switch(bool on, Action<bool> set)
+    {
+        var toggle = new ToggleSwitch { IsOn = on, OnContent = null, OffContent = null, MinWidth = 0, Margin = new Thickness(0, 0, -8, 0) };
+        toggle.Toggled += (_, _) => { if (toggle.IsOn != on) set(toggle.IsOn); };
+        return toggle;
+    }
+
+    private static Border Group(params UIElement[] rows)
+    {
+        var stack = new StackPanel();
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if (i > 0) stack.Children.Add(new Rectangle { Height = 1, Fill = Ui.Line, Opacity = 0.6 });
+            stack.Children.Add(rows[i]);
+        }
+        return new Border { Background = Ui.Press, CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 4, 14, 4), Child = stack };
+    }
+
+    private void Build()
+    {
+        Settings s = App.Settings;
+        bool dark = App.TopBar?.IsDark ?? false;
+        Ui.Dark = dark;
+        (string, string)[] themes = { (L.T("Контраст"), "auto"), (L.T("Как фон"), "match"), (L.T("Светлая"), "light"), (L.T("Тёмная"), "dark") };
+
+        var panel = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 16) };
+        var head = new Grid();
+        head.Children.Add(Ui.Text(L.T("Параметры"), 16, true));
+        TextBlock version = Ui.Text(L.T("версия ") + App.VersionText, 12, false, 0.5);
+        version.HorizontalAlignment = HorizontalAlignment.Right;
+        version.VerticalAlignment = VerticalAlignment.Center;
+        head.Children.Add(version);
+        panel.Children.Add(head);
+
+        FrameworkElement tabs = Ui.Seg(new[] { (L.T("Вид"), 0), (L.T("Полоса"), 1), (L.T("Окна"), 2), (L.T("Заставка"), 4), (L.T("Система"), 3) }, _tab, dark, v => { _tab = v; Build(); }, stretch: true, height: 32);
+        panel.Children.Add(tabs);
+
+        if (_tab == 0)
+        {
+            var slider = new Slider { Minimum = 0, Maximum = 100, StepFrequency = 5, Value = s.Transparency, Width = 200 };
+            slider.ValueChanged += (_, e) => { s.Transparency = (int)e.NewValue; GlassBackdrop.RefreshAll(); };
+            slider.PointerCaptureLost += (_, _) => s.Save();
+            panel.Children.Add(Group(
+                Row(L.T("Жидкое стекло"), Switch(s.LiquidGlass, v => Change(() => s.LiquidGlass = v)), L.T("Панели почти прозрачные, без белой подкраски")),
+                Row(L.T("Прозрачность"), slider)));
+            panel.Children.Add(Group(
+                Row(L.T("Размер текста"), Ui.Seg(new[] { ("90 %", 0.9), ("100 %", 1.0), ("110 %", 1.1), ("125 %", 1.25) }, s.TextScale, dark, v => Change(() => s.TextScale = v))),
+                Row(L.T("Значки трея"), Ui.Seg(new[] { ("16", 16), ("20", 20), ("24", 24) }, s.TrayIconSize, dark, v => Change(() => s.TrayIconSize = v))),
+                Row(L.T("Значки дока"), Ui.Seg(new[] { ("28", 28), ("32", 32), ("36", 36), ("40", 40) }, s.DockIconSize, dark, v => Change(() => s.DockIconSize = v))),
+                Row(L.T("Заметки"), Ui.Seg(new[] { (L.T("Бумажные"), "paper"), (L.T("Системные"), "system") }, s.NotesStyle, dark, v => Change(() => { s.NotesStyle = v; Notes.Reload(); })))));
+            panel.Children.Add(Group(
+                Wide(L.T("Верхняя полоса"), Ui.Seg(themes, s.TopTheme, dark, v => Change(() => s.TopTheme = v), stretch: true)),
+                Wide(L.T("Док, «Пуск» и поиск"), Ui.Seg(themes, s.DockTheme, dark, v => Change(() => s.DockTheme = v), stretch: true))));
+            string Name(string path) => path.Length == 0 ? L.T("Выбрать…") : System.IO.Path.GetFileName(path);
+            Button Pick(string current, Action<string> set)
+            {
+                TextBlock label = Ui.Text(Name(current), 12.5, false, current.Length == 0 ? 0.7 : 1);
+                label.MaxWidth = 220;
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                Button button = Ui.Flat(label, async () =>
+                {
+                    IntPtr owner = App.TopBar?.Hwnd ?? IntPtr.Zero;
+                    string? path = await Wallpaper.PickAsync(owner);
+                    if (path == null) return;
+                    set(path);
+                    s.WallpaperApplied = "";
+                    s.Save();
+                    Wallpaper.Tick();
+                }, 10, 10, 5);
+                button.Background = Ui.Press;
+                return button;
+            }
+            var wallRows = new List<UIElement> { Row(L.T("Обои по времени суток"), Switch(s.WallpaperAuto, v => Change(() => { s.WallpaperAuto = v; s.WallpaperApplied = ""; Wallpaper.Tick(); })), s.WallpaperAuto ? Wallpaper.Status : L.T("Дневные и ночные обои меняются сами")) };
+            if (s.WallpaperAuto)
+            {
+                wallRows.Add(Row(L.T("Днём"), Pick(s.WallpaperDay, v => s.WallpaperDay = v)));
+                wallRows.Add(Row(L.T("Ночью"), Pick(s.WallpaperNight, v => s.WallpaperNight = v)));
+                wallRows.Add(Row(L.T("Смена"), Ui.Seg(new[] { (L.T("По восходу и закату"), true), (L.T("По часам"), false) }, s.WallpaperBySun, dark, v => Change(() => { s.WallpaperBySun = v; s.WallpaperApplied = ""; Wallpaper.Tick(); })),
+                    s.WallpaperBySun ? null : L.T("День с ") + s.WallpaperDayStart + L.T(", ночь с ") + s.WallpaperNightStart + L.T(" (меняется в settings.json)")));
+            }
+            panel.Children.Add(Group(wallRows.ToArray()));
+        }
+        else if (_tab == 1)
+        {
+            var formats = new StackPanel { Spacing = 6 };
+            (string, string)[] presets =
+            {
+                (DateTime.Now.ToString("ddd d MMM  HH:mm"), "ddd d MMM  HH:mm"), (DateTime.Now.ToString("HH:mm"), "HH:mm"),
+                (DateTime.Now.ToString("dd.MM.yyyy  HH:mm"), "dd.MM.yyyy  HH:mm"), (DateTime.Now.ToString("dddd  HH:mm"), "dddd  HH:mm"),
+            };
+            formats.Children.Add(Ui.Seg(presets, s.ClockFormat, dark, v => Change(() => s.ClockFormat = v), stretch: true));
+            var custom = new TextBox { Text = s.ClockFormat, PlaceholderText = L.T("Свой формат, например dddd, d MMMM  HH:mm"), FontSize = 13 };
+            custom.LostFocus += (_, _) => Apply();
+            custom.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) Apply(); };
+            void Apply()
+            {
+                string value = custom.Text.Trim();
+                if (value.Length == 0 || value == s.ClockFormat) return;
+                try { DateTime.Now.ToString(value); } catch { return; }
+                Change(() => s.ClockFormat = value);
+            }
+            formats.Children.Add(custom);
+
+            panel.Children.Add(Group(
+                Row(L.T("Кнопки слева"), Ui.Seg(new[] { (L.T("Подписи"), true), (L.T("Значки"), false) }, s.BarLabels, dark, v => Change(() => s.BarLabels = v))),
+                Row(L.T("Высота"), Ui.Seg(new[] { (L.T("Обычная"), false), (L.T("Компактная"), true) }, s.Compact, dark, v => Change(() => s.Compact = v))),
+                Row(L.T("Заряд"), Ui.Seg(new[] { (L.T("Число в значке"), "inside"), (L.T("Число рядом"), "beside"), (L.T("Значок"), "icon") }, s.BatteryStyle, dark, v => Change(() => s.BatteryStyle = v))),
+                Row(L.T("Кнопка «Не засыпать»"), Switch(s.ShowCaffeine, v => Change(() => s.ShowCaffeine = v)))));
+            var city = new TextBox { Text = s.WeatherCity, PlaceholderText = L.T("Пусто — определить автоматически"), FontSize = 13, Width = 220 };
+            void SaveCity()
+            {
+                string value = city.Text.Trim();
+                if (value == s.WeatherCity) return;
+                s.WeatherCity = value;
+                s.WeatherResolved = "";
+                s.Save();
+                _ = Weather.UpdateAsync(force: true);
+            }
+            city.LostFocus += (_, _) => SaveCity();
+            city.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) SaveCity(); };
+            panel.Children.Add(Group(Row(L.T("Город для погоды"), city)));
+            panel.Children.Add(Group(
+                Row(L.T("Часы"), Ui.Seg(new[] { (L.T("Справа"), "right"), (L.T("В центре"), "center") }, s.ClockPlace, dark, v => Change(() => s.ClockPlace = v))),
+                Wide(L.T("Формат даты и времени"), formats)));
+        }
+        else if (_tab == 2)
+        {
+            TextBlock gapValue = Ui.Text(s.TileGap + " px", 12.5, false, 0.6);
+            gapValue.Width = 40;
+            gapValue.TextAlignment = TextAlignment.Right;
+            gapValue.VerticalAlignment = VerticalAlignment.Center;
+            var gap = new Slider { Minimum = 0, Maximum = 24, StepFrequency = 1, Value = s.TileGap, Width = 170 };
+            gap.ValueChanged += (_, e) => { s.TileGap = (int)e.NewValue; gapValue.Text = s.TileGap + " px"; if (s.Tiling != "off") Tiler.ArrangeNow(); };
+            gap.PointerCaptureLost += (_, _) => s.Save();
+            var gapRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            gapRow.Children.Add(gap);
+            gapRow.Children.Add(gapValue);
+
+            panel.Children.Add(Group(
+                Wide(L.T("Док"), Ui.Seg(new[] { (L.T("Прятать под окном"), "smart"), (L.T("Всегда прятать"), "always"), (L.T("Оставлять место"), "reserve") }, s.DockMode, dark, v => Change(() => s.DockMode = v), stretch: true)),
+                Wide(L.T("Док на мониторах"), Ui.Seg(new[] { (L.T("Только главный"), "primary"), (L.T("Где курсор"), "cursor"), (L.T("На каждом"), "all") }, s.DockScreens, dark, v => Change(() => s.DockScreens = v), stretch: true))));
+            panel.Children.Add(Group(
+                Wide(L.T("Плитки окон"), Ui.Seg(new[] { (L.T("Выкл."), "off"), (L.T("Авто"), "auto"), (L.T("Колонки"), "columns"), (L.T("Ряды"), "rows"), (L.T("Главное"), "master"), (L.T("Спираль"), "spiral") },
+                    s.Tiling, dark, v => Change(() => { s.Tiling = v; Tiler.ArrangeNow(); }), stretch: true)),
+                Row(L.T("Просвет между окнами"), gapRow)));
+        }
+        else if (_tab == 4)
+        {
+            TextBlock folderLabel = Ui.Text(s.SaverFolder.Length == 0 ? L.T("Выбрать…") : System.IO.Path.GetFileName(s.SaverFolder.TrimEnd('\\')), 12.5, false, s.SaverFolder.Length == 0 ? 0.7 : 1);
+            folderLabel.MaxWidth = 220;
+            Button folder = Ui.Flat(folderLabel, async () =>
+            {
+                string? path = await Saver.PickFolderAsync(App.TopBar?.Hwnd ?? IntPtr.Zero);
+                if (path == null) return;
+                s.SaverFolder = path;
+                s.Save();
+            }, 10, 10, 5);
+            folder.Background = Ui.Press;
+            Button test = Ui.Flat(Ui.Text(L.T("Показать сейчас"), 12.5), () => { HidePopup(); Saver.Start(preview: true); }, 10, 10, 5);
+            test.Background = Ui.Press;
+
+            panel.Children.Add(Group(
+                Row(L.T("Показывать заставку"), Switch(s.SaverOn, v => Change(() => s.SaverOn = v))),
+                Row(L.T("Папка с фотографиями"), folder),
+                Wide(L.T("Включать через"), Ui.Seg(new[] { (L.T("1 мин"), 1), (L.T("3 мин"), 3), (L.T("5 мин"), 5), (L.T("10 мин"), 10), (L.T("15 мин"), 15), (L.T("30 мин"), 30) }, s.SaverIdleMinutes, dark, v => Change(() => s.SaverIdleMinutes = v), stretch: true))));
+            panel.Children.Add(Group(
+                Row(L.T("Движение"), Ui.Seg(new[] { (L.T("Без движения"), "static"), (L.T("Приближение"), "zoom"), (L.T("Плавание"), "pan") }, s.SaverMotion, dark, v => Change(() => s.SaverMotion = v))),
+                Row(L.T("Одна фотография"), Ui.Seg(new[] { (L.T("5 с"), 5), (L.T("10 с"), 10), (L.T("20 с"), 20), (L.T("30 с"), 30), (L.T("60 с"), 60) }, s.SaverSeconds, dark, v => Change(() => s.SaverSeconds = v))),
+                Row(L.T("Переход"), Ui.Seg(new[] { (L.T("Плавный"), "fade"), (L.T("Сдвиг"), "slide"), (L.T("Без перехода"), "none") }, s.SaverTransition, dark, v => Change(() => s.SaverTransition = v)))));
+            panel.Children.Add(Group(
+                Row(L.T("Блокировать компьютер после заставки"), Switch(s.SaverLock, v => Change(() => s.SaverLock = v))),
+                Row(L.T("Проверка"), test)));
+            TextBlock note = Ui.Text(L.T("Экран Windows гасит по своему таймеру; заставка должна включаться раньше него."), 11.5, false, 0.55);
+            note.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(note);
+        }
+        else
+        {
+            var rows = new List<UIElement>();
+            var managers = new List<(string, string)>();
+            if (Launcher.HasOneCommander) managers.Add(("OneCommander", Launcher.OneCommander));
+            if (Launcher.SpaceExplore.Length > 0) managers.Add(("Space.Explore", Launcher.SpaceExplore));
+            managers.Add((L.T("Проводник"), "explorer.exe"));
+            if (managers.Count > 1)
+                rows.Add(Wide(L.T("Файловый менеджер"), Ui.Seg(managers.ToArray(), Launcher.FileManager, dark, v => Change(() => s.FileManager = v), stretch: true)));
+            rows.Add(Row(L.T("Клавиша Win открывает «Пуск» оболочки"), Switch(s.WinKeyStart, v => Change(() => s.WinKeyStart = v))));
+            rows.Add(Row("Мова / Language", Ui.Seg(new[] { ("Українська", "uk"), ("English", "en") }, s.Language, dark, v => Change(() => { s.Language = v; L.Apply(); }))));
+            rows.Add(Row(L.T("Поиск на мониторе с курсором"), Switch(s.SpotlightAtCursor, v => Change(() => s.SpotlightAtCursor = v))));
+            rows.Add(Row(L.T("Свой переключатель окон Alt+Tab"), Switch(s.OwnAltTab, v => Change(() => s.OwnAltTab = v))));
+            rows.Add(Row(L.T("Прятать системный индикатор громкости"), Switch(s.HideSystemOsd, v => Change(() => s.HideSystemOsd = v))));
+            rows.Add(Row(L.T("Свой список значков трея"), Switch(s.OwnTray, v => Change(() => { s.OwnTray = v; if (v) TrayHost.Start(); else TrayHost.Stop(); }))));
+            rows.Add(Row(L.T("Скрывать панель задач Windows"), Switch(s.HideTaskbar, v => Change(() => s.HideTaskbar = v))));
+            rows.Add(Row(L.T("Запускать вместе с Windows"), Switch(Autostart.Enabled, v => Autostart.Enabled = v)));
+            panel.Children.Add(Group(rows.ToArray()));
+            TextBlock info = Ui.Text(L.T("Быстрый поиск: ") + Hotkey.Description + ".", 11.5, false, 0.55);
+            info.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(info);
+        }
+
+        Present(panel, 500, 420, (w, h) => Below(_anchor, w, h), dark);
+    }
+}
+
+/// <summary>Подробности об одном ИИ-агенте: раскрывается вниз из центрального поля.</summary>
+internal sealed class AiPopup : GlassPopup
+{
+    public void Toggle(RECT anchor, bool dark, AgentInfo agent)
+    {
+        if (!BeginToggle(dark)) return;
+        var panel = new StackPanel { Spacing = 12, Padding = new Thickness(16) };
+
+        var head = new Grid { ColumnSpacing = 9 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(new Ellipse { Width = 9, Height = 9, Fill = agent.Working ? Ui.Good(dark) : Ui.Warn(dark), VerticalAlignment = VerticalAlignment.Center });
+        TextBlock name = Ui.Text(agent.Name, 16, true);
+        Grid.SetColumn(name, 1);
+        head.Children.Add(name);
+        TextBlock project = Ui.Text(agent.Project, 14, false, 0.65);
+        Grid.SetColumn(project, 2);
+        head.Children.Add(project);
+        var state = new Border { Background = Ui.Press, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 3, 10, 3), Child = Ui.Text(agent.State, 13) };
+        Grid.SetColumn(state, 3);
+        head.Children.Add(state);
+        panel.Children.Add(head);
+
+        if (agent.Now.Length > 0)
+        {
+            TextBlock now = Ui.Text(agent.Now, 15);
+            now.TextWrapping = TextWrapping.Wrap;
+            now.MaxLines = 4;
+            panel.Children.Add(now);
+        }
+        if (agent.Log.Count > 0)
+        {
+            panel.Children.Add(Ui.Divider());
+            var log = new StackPanel { Spacing = 4 };
+            foreach (var (at, text) in agent.Log)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Opacity = 0.7 };
+                row.Children.Add(Ui.Text(at, 13));
+                TextBlock step = Ui.Text(text, 13);
+                step.MaxWidth = 340;
+                row.Children.Add(step);
+                log.Children.Add(row);
+            }
+            panel.Children.Add(log);
+        }
+
+        var foot = new Grid();
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        TextBlock meta = Ui.Text(agent.Meta, 13, false, 0.65);
+        meta.TextWrapping = TextWrapping.Wrap;
+        meta.Margin = new Thickness(0, 0, 10, 0);
+        foot.Children.Add(meta);
+        if (agent.Window != IntPtr.Zero)
+        {
+            IntPtr window = agent.Window;
+            Button show = Ui.Pill(L.T("Показать окно"), true, dark, () => { HidePopup(); WindowTracker.Activate(window); }, 32);
+            Grid.SetColumn(show, 1);
+            foot.Children.Add(show);
+        }
+        else if (agent.Folder.Length > 0 && Directory.Exists(agent.Folder))
+        {
+            Button open = Ui.Pill(L.T("Открыть папку проекта"), true, dark, () => { HidePopup(); Launcher.OpenFolder(agent.Folder); }, 32);
+            Grid.SetColumn(open, 1);
+            foot.Children.Add(open);
+        }
+        panel.Children.Add(foot);
+
+        Present(panel, 460, 220, (w, h) => Below(anchor, w, h, center: true), dark);
+    }
+}
+
+/// <summary>Общая логика поля поиска со списком результатов.</summary>
+internal sealed class SearchBox
+{
+    public readonly TextBox Input = new() { BorderThickness = new Thickness(0), Background = Ui.Clear, FontSize = 18, VerticalAlignment = VerticalAlignment.Center };
+    public readonly StackPanel Results = new() { Spacing = 2 };
+    public List<SearchResult> Items = new();
+    public int Selected;
+    public int Max = 9;
+    public bool Dark;
+    public Action? Updated;
+    public Action? Close;
+    private CancellationTokenSource? _cancel;
+    private Grid? _row;
+
+    public SearchBox(string placeholder)
+    {
+        Input.PlaceholderText = placeholder;
+        Ui.Plain(Input);
+        Input.TextChanged += async (_, _) => await RunAsync();
+        Input.PreviewKeyDown += OnKey;
+    }
+
+    public void Reset()
+    {
+        _cancel?.Cancel();
+        Input.Text = "";
+        Items = new();
+        Selected = 0;
+        Results.Children.Clear();
+    }
+
+    private async Task RunAsync()
+    {
+        _cancel?.Cancel();
+        var cancel = _cancel = new CancellationTokenSource();
+        string text = Input.Text.Trim();
+        List<SearchResult> found = text.Length == 0 ? new() : await Task.Run(() => SearchService.Query(text, Max, cancel.Token));
+        if (cancel.IsCancellationRequested) return;
+        Items = found;
+        Selected = 0;
+        Render();
+        Updated?.Invoke();
+    }
+
+    private void Render()
+    {
+        Ui.Dark = Dark;
+        Results.Children.Clear();
+        for (int i = 0; i < Items.Count; i++)
+        {
+            SearchResult item = Items[i];
+            Results.Children.Add(Ui.ResultRow(item, i == Selected, () =>
+            {
+                if (item.Fill != null) { Complete(item.Fill); return; }
+                Close?.Invoke();
+                item.Open();
+            }));
+        }
+    }
+
+    private void OnKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Down && Items.Count > 0) { Selected = (Selected + 1) % Items.Count; Render(); e.Handled = true; }
+        else if (e.Key == VirtualKey.Up && Items.Count > 0) { Selected = (Selected + Items.Count - 1) % Items.Count; Render(); e.Handled = true; }
+        else if (e.Key == VirtualKey.Enter && Items.Count > 0)
+        {
+            SearchResult item = Items[Math.Min(Selected, Items.Count - 1)];
+            if (item.Fill != null) { Complete(item.Fill); e.Handled = true; return; }
+            bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            Close?.Invoke();
+            if (shift && item.OpenWith != null) item.OpenWith();
+            else if (ctrl && item.Reveal != null) item.Reveal();
+            else item.Open();
+            e.Handled = true;
+        }
+    }
+
+    private void Complete(string text)
+    {
+        Input.Text = text;
+        Input.SelectionStart = text.Length;
+        Input.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>Строка ввода с лупой слева.</summary>
+    public Grid InputRow(double height)
+    {
+        var row = new Grid { Height = height, ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        FontIcon icon = Ui.Icon("\uE721", 18);
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(icon);
+        // Поле ввода одно на все показы. Прежнюю строку помним сами: у элемента вне дерева свойство Parent бывает пустым,
+        // и тогда поле оставалось в старой строке, а добавление в новую завершалось ошибкой — панель не открывалась.
+        _row?.Children.Remove(Input);
+        if (Input.Parent is Panel old) old.Children.Remove(Input);
+        Grid.SetColumn(Input, 1);
+        row.Children.Add(Input);
+        _row = row;
+        return row;
+    }
+
+    public void Focus() => Input.DispatcherQueue.TryEnqueue(() => Input.Focus(FocusState.Programmatic));
+}
+
+/// <summary>Быстрый поиск по Alt + Пробел: программы, файлы, папки.</summary>
+internal sealed class SpotlightPopup : GlassPopup
+{
+    private const double Width = 680;
+    private readonly SearchBox _search = new(L.T("Программы, файлы, папки"));
+    private readonly StackPanel _panel = new();
+    private readonly Border _resultsArea = new() { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(10, 8, 10, 6) };
+    private readonly TextBlock _hint = Ui.Text(L.T("Enter: открыть    Ctrl+Enter: в папке    Shift+Enter: открыть с помощью    f файл    g, ai, yt + запрос    2+2"), 13, false, 0.6);
+
+    public SpotlightPopup()
+    {
+        Radius = 26;
+        _search.Close = HidePopup;
+        _search.Updated = Refit;
+        _resultsArea.BorderBrush = Ui.Line;
+        _resultsArea.Child = _search.Results;
+        _hint.Margin = new Thickness(22, 8, 22, 12);
+    }
+
+    private RECT _work;
+
+    private RECT Place(int w, int h)
+    {
+        RECT work = _work.Width > 0 ? _work : WorkArea;
+        int x = work.Left + (work.Width - w) / 2, y = work.Top + (int)(work.Height * 0.18);
+        return new RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
+    }
+
+    public void Toggle()
+    {
+        if (!IsOpen)
+        {
+            // Монитор: тот, где курсор, либо главный. Окно сразу переносится туда — от монитора зависит масштаб.
+            GetCursorPos(out POINT cursor);
+            IntPtr monitor = App.Settings.SpotlightAtCursor ? MonitorFromPoint(cursor, 2) : MonitorFromPoint(new POINT { X = 0, Y = 0 }, 1);
+            _work = InfoOf(monitor).rcWork;
+            if (MonitorFromWindow(Hwnd, 2) != monitor)
+                SetWindowPos(Hwnd, IntPtr.Zero, _work.Left + 20, _work.Top + 20, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        // Тема по тому, что сейчас на экране в месте появления панели.
+        double scale = Scale;
+        RECT probe = Place((int)(Width * scale), (int)(64 * scale));
+        bool backgroundDark = false;
+        bool dark = ThemeSampler.Resolve(App.Settings.DockTheme, probe, ref backgroundDark, App.Dock?.IsDark ?? false);
+        bool wasOpen = IsOpen, justClosed = JustClosed;
+        if (!BeginToggle(dark)) { Log.Write($"Поиск: вызов — {(wasOpen ? "закрыт" : justClosed ? "пропущен (только что закрылся)" : "не открыт")}"); return; }
+        Log.Write("Поиск: вызов — открывается");
+        _search.Dark = dark;
+        _resultsArea.BorderBrush = Ui.Line;
+        _search.Reset();
+        _panel.Children.Clear();
+        Grid row = _search.InputRow(64);
+        row.Margin = new Thickness(22, 0, 16, 0);
+        _panel.Children.Add(row);
+        _panel.Children.Add(_resultsArea);
+        _panel.Children.Add(_hint);
+        _resultsArea.Visibility = Visibility.Collapsed;
+        _hint.Visibility = Visibility.Collapsed;
+
+        Present(_panel, Width, 64, Place, dark, 600);
+        _search.Focus();
+    }
+
+    internal void DebugType(string text) => _search.Input.Text = text;
+
+    private void Refit()
+    {
+        bool any = _search.Items.Count > 0;
+        _resultsArea.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        _hint.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        _panel.UpdateLayout();
+        _panel.Measure(new Windows.Foundation.Size(Width, double.PositiveInfinity));
+        ResizeTo(Width, Math.Max(64, _panel.DesiredSize.Height), Place);
+    }
+}
+
+/// <summary>
+/// Все приложения: на весь экран, на полупрозрачном стекле, крупными значками.
+/// Страницы листаются влево и вправо; поиск работает сразу, достаточно начать печатать.
+/// </summary>
+internal sealed class LaunchpadPopup : GlassPopup
+{
+    private readonly TextBox _input = new() { PlaceholderText = L.T("Поиск"), FontSize = 17, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
+    // Лента страниц в прокрутке: тачпад ведёт её за пальцами, после отпускания она доезжает до ближайшей страницы.
+    private readonly ScrollViewer _scroll = new()
+    {
+        HorizontalScrollMode = ScrollMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+        // По вертикали лента может съехать вниз на Pull точек: так ловится жест «двумя пальцами вниз — свернуть».
+        VerticalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+        HorizontalSnapPointsType = SnapPointsType.MandatorySingle, HorizontalSnapPointsAlignment = Microsoft.UI.Xaml.Controls.Primitives.SnapPointsAlignment.Near,
+        ZoomMode = ZoomMode.Disabled, IsTabStop = false,
+    };
+    private readonly StackPanel _dots = new() { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly List<Grid> _pages = new();
+    private List<AppEntry> _shown = new();
+    private int _page, _cols = 7, _rows = 4;
+    private double _pageWidth = 1000;
+    private DateTime _lastWheel = DateTime.MinValue;
+    private DateTime _swipeAt = DateTime.MinValue, _openedAt = DateTime.MinValue;
+    private int _swipeSum;
+    private const double Pull = 170;
+    private bool _pullReady;
+    private DateTime _wheelAt = DateTime.MinValue;
+    private bool _dark = true;
+    private Grid? _searchHost, _rootHost;
+
+    public LaunchpadPopup()
+    {
+        Radius = 0;
+        Glass.Clearer = true;
+        Ui.Plain(_input);
+        _scroll.Content = _strip;
+        _strip.Margin = new Thickness(0, Pull, 0, 0);
+        _scroll.ViewChanged += (_, e) =>
+        {
+            if (_pullReady && IsOpen)
+            {
+                double v = _scroll.VerticalOffset;
+                if ((DateTime.Now - _wheelAt).TotalMilliseconds < 500)
+                {
+                    // Колесо мыши листает страницы, а не тянет ленту вниз.
+                    if (Math.Abs(v - Pull) > 1) _scroll.ChangeView(null, Pull, null, true);
+                }
+                else if (v <= Pull - 140 && Math.Abs(_scroll.HorizontalOffset - _page * _pageWidth) < 24)
+                {
+                    // Сворачивает только длинное движение строго вниз: при листании вбок лента просто возвращается на место.
+                    _pullReady = false;
+                    Log.Write("Все программы: свёрнуто жестом вниз");
+                    HidePopup();
+                    return;
+                }
+                else if (!e.IsIntermediate && Math.Abs(v - Pull) > 1) _scroll.ChangeView(null, Pull, null, false);
+            }
+            int page = Math.Clamp((int)Math.Round(_scroll.HorizontalOffset / _pageWidth), 0, Math.Max(0, _pages.Count - 1));
+            Ensure(page - 1); Ensure(page); Ensure(page + 1);
+            if (page != _page) { _page = page; Dots(); }
+        };
+        _input.TextChanged += (_, _) => Fill();
+        _input.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter && _shown.Count > 0) { HidePopup(); Apps.Launch(_shown[0]); e.Handled = true; }
+            else if (e.Key == VirtualKey.PageDown || (e.Key == VirtualKey.Right && _input.Text.Length == 0)) { Turn(1); e.Handled = true; }
+            else if (e.Key == VirtualKey.PageUp || (e.Key == VirtualKey.Left && _input.Text.Length == 0)) { Turn(-1); e.Handled = true; }
+        };
+    }
+
+    private int PageSize => _cols * _rows;
+    private int PageCount => Math.Max(1, (_shown.Count + PageSize - 1) / PageSize);
+
+    public void Toggle()
+    {
+        // Полноэкранная панель тёмная, как в macOS; светлая только если тема дока задана светлой явно.
+        bool dark = App.Settings.DockTheme != "light";
+        if (!BeginToggle(dark)) return;
+        _dark = dark;
+        _openedAt = DateTime.Now;
+        _swipeSum = 0;
+        _ = Apps.RefreshAsync();
+
+        double scale = Scale;
+        RECT screen = Screen;
+        double w = screen.Width / scale, h = screen.Height / scale;
+        _cols = Math.Clamp((int)((w - 200) / 176), 4, 9);
+        _rows = Math.Clamp((int)((h - 330) / 164), 2, 6);
+        _pageWidth = Math.Floor(w);
+
+        var root = new Grid { Background = Ui.Clear, Padding = new Thickness(0, 64, 0, 110), RowSpacing = 26, Tag = "bg" };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // Нажатие на пустое место закрывает панель.
+        root.Tapped += (_, e) => { if ((e.OriginalSource as FrameworkElement)?.Tag as string == "bg") HidePopup(); };
+        // Колесо мыши листает по странице; жест тачпада обрабатывает сама прокрутка.
+        root.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            var props = e.GetCurrentPoint(root).Properties;
+            int delta = props.MouseWheelDelta;
+            // Двумя пальцами вниз по тачпаду — свернуть (мелкие шаги; колесо мыши листает страницы).
+            if (delta % 120 != 0 && !props.IsHorizontalMouseWheel)
+            {
+                if ((DateTime.Now - _swipeAt).TotalMilliseconds > 300) _swipeSum = 0;
+                _swipeAt = DateTime.Now;
+                _swipeSum += delta;
+                if (_swipeSum >= 240 && (DateTime.Now - _openedAt).TotalMilliseconds > 700) { _swipeSum = 0; HidePopup(); }
+                return;
+            }
+            if (delta == 0 || delta % 120 != 0) return;
+            _wheelAt = DateTime.Now;
+            e.Handled = true;
+            if ((DateTime.Now - _lastWheel).TotalMilliseconds < 200) return;
+            _lastWheel = DateTime.Now;
+            Turn(props.IsHorizontalMouseWheel ? (delta > 0 ? 1 : -1) : (delta < 0 ? 1 : -1));
+        }), true);
+
+        var search = new Grid { Width = 420, Height = 46, ColumnSpacing = 10, Background = Ui.Press, CornerRadius = new CornerRadius(23), Padding = new Thickness(18, 0, 10, 0), HorizontalAlignment = HorizontalAlignment.Center };
+        search.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        search.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        FontIcon glass = Ui.Icon("\uE721", 16);
+        glass.VerticalAlignment = VerticalAlignment.Center;
+        search.Children.Add(glass);
+        _searchHost?.Children.Remove(_input);
+        if (_input.Parent is Panel old) old.Children.Remove(_input);
+        Grid.SetColumn(_input, 1);
+        search.Children.Add(_input);
+        _searchHost = search;
+        root.Children.Add(search);
+
+        _rootHost?.Children.Remove(_scroll);
+        _rootHost?.Children.Remove(_dots);
+        _rootHost = root;
+        if (_scroll.Parent is Panel oldHost) oldHost.Children.Remove(_scroll);
+        _scroll.Width = _pageWidth;
+        _scroll.Height = _rows * 164;
+        _scroll.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetRow(_scroll, 1);
+        root.Children.Add(_scroll);
+        if (_dots.Parent is Panel oldDots) oldDots.Children.Remove(_dots);
+        Grid.SetRow(_dots, 2);
+        root.Children.Add(_dots);
+
+        _input.Text = "";
+        Fill();
+        PresentFixed(root, screen, dark);
+        Ui.Slide(root, 0, 26, 0, 0, 0, 1, 300); // плавное появление
+        _input.DispatcherQueue.TryEnqueue(() => _input.Focus(FocusState.Programmatic));
+
+        // Лента ставится в начало уже после показа: пока окно не разложено, прокрутка команду не принимает
+        // (из-за этого после закрытия на дальней странице панель открывалась пустой).
+        _pullReady = false;
+        _input.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _scroll.UpdateLayout();
+            _scroll.ChangeView(0, Pull, null, true);
+            var arm = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+            arm.Tick += (_, _) =>
+            {
+                arm.Stop();
+                if (!IsOpen) return;
+                if (_scroll.HorizontalOffset > 1 || Math.Abs(_scroll.VerticalOffset - Pull) > 1) _scroll.ChangeView(0, Pull, null, true);
+                int page = Math.Clamp((int)Math.Round(_scroll.HorizontalOffset / _pageWidth), 0, Math.Max(0, _pages.Count - 1));
+                Ensure(page); Ensure(page + 1);
+                _pullReady = true;
+            };
+            arm.Start();
+        });
+    }
+
+    internal void DebugType(string text) => _input.Text = text;
+
+    internal void Turn(int step)
+    {
+        int page = Math.Clamp(_page + step, 0, PageCount - 1);
+        Ensure(page);
+        _scroll.ChangeView(page * _pageWidth, null, null, false); // с плавной прокруткой
+    }
+
+    private void Fill()
+    {
+        string text = _input.Text.Trim();
+        IEnumerable<AppEntry> apps = Apps.All;
+        if (text.Length > 0)
+            apps = apps.Where(a => a.Name.Contains(text, StringComparison.OrdinalIgnoreCase))
+                       .OrderByDescending(a => a.Name.StartsWith(text, StringComparison.OrdinalIgnoreCase));
+        _shown = apps.ToList();
+
+        // Страницы — пустые заготовки; значки создаются, когда страница рядом с показанной.
+        _strip.Children.Clear();
+        _pages.Clear();
+        for (int p = 0; p < PageCount; p++)
+        {
+            var page = new Grid { Width = _pageWidth, Height = _rows * 164, Background = Ui.Clear, Tag = "bg" };
+            _pages.Add(page);
+            _strip.Children.Add(page);
+        }
+        _page = 0;
+        Ensure(0); Ensure(1);
+        _scroll.ChangeView(0, null, null, true);
+        Dots();
+    }
+
+    private void Ensure(int index)
+    {
+        if (index < 0 || index >= _pages.Count || _pages[index].Children.Count > 0) return;
+        Ui.Dark = _dark;
+        var grid = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        for (int c = 0; c < _cols; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+        for (int r = 0; r < _rows; r++) grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(164) });
+        int start = index * PageSize;
+        for (int i = 0; i < PageSize && start + i < _shown.Count; i++)
+        {
+            AppEntry app = _shown[start + i];
+            Button tile = Ui.AppTile(app.Name, app.Parsing, 88, 156, () => { HidePopup(); Apps.Launch(app); });
+            tile.HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetColumn(tile, i % _cols);
+            Grid.SetRow(tile, i / _cols);
+            grid.Children.Add(tile);
+        }
+        _pages[index].Children.Add(grid);
+    }
+
+    private void Dots()
+    {
+        _dots.Children.Clear();
+        int pages = PageCount;
+        for (int p = 0; p < pages && pages > 1; p++)
+        {
+            int index = p;
+            var dot = new Ellipse { Width = 8, Height = 8, Fill = Ui.Ink(_dark), Opacity = p == _page ? 1 : 0.35 };
+            _dots.Children.Add(Ui.Flat(dot, () => Turn(index - _page), 10, 6, 6));
+        }
+    }
+}
+
+/// <summary>Компактный «Пуск»: поиск, закреплённые, недавние, питание.</summary>
+internal sealed class StartPopup : GlassPopup
+{
+    private const double Width = 372;
+    private readonly SearchBox _search = new(L.T("Поиск"));
+    private readonly StackPanel _panel = new() { Spacing = 10, Padding = new Thickness(14) };
+    private readonly StackPanel _home = new() { Spacing = 10 };
+    private RECT _dock;
+
+    public StartPopup()
+    {
+        Radius = 26;
+        _search.Max = 7;
+        _search.Close = HidePopup;
+        _search.Updated = Refit;
+        _search.Input.FontSize = 16;
+    }
+
+    private RECT Place(int w, int h)
+    {
+        int gap = (int)(10 * Scale);
+        int x = Math.Max(Screen.Left + gap, _dock.Left);
+        int bottom = _dock.Top - gap;
+        return new RECT { Left = x, Top = bottom - h, Right = x + w, Bottom = bottom };
+    }
+
+    public void Toggle(RECT dockRect, bool dark)
+    {
+        bool wasOpen = IsOpen, justClosed = JustClosed;
+        if (!BeginToggle(dark)) { Log.Write($"Поиск: вызов — {(wasOpen ? "закрыт" : justClosed ? "пропущен (только что закрылся)" : "не открыт")}"); return; }
+        Log.Write("Поиск: вызов — открывается");
+        _search.Dark = dark;
+        _dock = dockRect;
+        _search.Reset();
+        _panel.Children.Clear();
+        _home.Children.Clear();
+
+        Grid row = _search.InputRow(44);
+        var field = new Border { Background = Ui.Press, CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 0, 6, 0), Child = row };
+        _panel.Children.Add(field);
+        if (_search.Results.Parent is Panel old) old.Children.Remove(_search.Results);
+        _panel.Children.Add(_search.Results);
+        _panel.Children.Add(_home);
+
+        // Закреплённые
+        List<PinnedApp> pinned = App.Settings.Pinned.Take(8).ToList();
+        if (pinned.Count > 0)
+        {
+            _home.Children.Add(Section(L.T("Закреплённые")));
+            var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 86, ItemHeight = 92, MaximumRowsOrColumns = 4 };
+            foreach (PinnedApp app in pinned)
+            {
+                Button? tile = null;
+                tile = Ui.AppTile(app.Name, app.Icon, 40, 78, () => { HidePopup(); Launcher.OpenLaunchString(app.Launch); },
+                    null, L.T("Открепить"), () =>
+                    {
+                        App.Settings.Pinned.RemoveAll(p => p.Key == app.Key);
+                        App.Settings.Save();
+                        if (tile != null) grid.Children.Remove(tile);
+                        App.ReloadDocks();
+                        Log.Write("Пуск: откреплено — " + app.Name);
+                    });
+                grid.Children.Add(tile);
+            }
+            _home.Children.Add(grid);
+        }
+
+        // Недавние файлы
+        var recent = RecentFiles(5);
+        if (recent.Count > 0)
+        {
+            _home.Children.Add(Section(L.T("Недавние")));
+            var list = new StackPanel();
+            foreach (var (name, link, time) in recent)
+            {
+                var result = new SearchResult { Name = name, Detail = time, IconSource = link };
+                list.Children.Add(Ui.ResultRow(result, false, () => { HidePopup(); Launcher.Open(link); }));
+            }
+            _home.Children.Add(list);
+        }
+
+        // Низ: все приложения и питание
+        _home.Children.Add(Ui.Divider());
+        var foot = new Grid { ColumnSpacing = 4 };
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int i = 0; i < 3; i++) foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Button all = Ui.Pill(L.T("Все приложения"), false, dark, () => { HidePopup(); App.Launchpad.Toggle(); }, 36);
+        all.HorizontalAlignment = HorizontalAlignment.Left;
+        foot.Children.Add(all);
+        AddPower(foot, 1, "\uE708", L.T("Сон"), () => Launcher.Open("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"));
+        AddPower(foot, 2, "\uE72C", L.T("Перезагрузка"), () => Launcher.Open("shutdown.exe", "/r /t 0"));
+        AddPower(foot, 3, "\uE7E8", L.T("Выключение"), () => Launcher.Open("shutdown.exe", "/s /t 0"));
+        _home.Children.Add(foot);
+
+        _home.Visibility = Visibility.Visible;
+        Present(_panel, Width, 460, Place, dark);
+        _search.Focus();
+    }
+
+    private static TextBlock Section(string title)
+    {
+        TextBlock text = Ui.Text(title, 13, false, 0.65);
+        text.Margin = new Thickness(6, 2, 0, 0);
+        return text;
+    }
+
+    /// <summary>Кнопка питания: первое нажатие спрашивает, второе выполняет.</summary>
+    private void AddPower(Grid foot, int column, string glyph, string title, Action action)
+    {
+        bool armed = false;
+        Button? button = null;
+        button = Ui.Flat(Ui.Icon(glyph, 16), () =>
+        {
+            if (armed) { HidePopup(); action(); return; }
+            armed = true;
+            button!.Content = Ui.Text(title + "?", 13, true);
+        }, 18, 11, 9);
+        ToolTipService.SetToolTip(button, title);
+        Grid.SetColumn(button, column);
+        foot.Children.Add(button);
+    }
+
+    internal void DebugType(string text) => _search.Input.Text = text;
+
+    private void Refit()
+    {
+        bool searching = _search.Items.Count > 0 || _search.Input.Text.Trim().Length > 0;
+        _home.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
+        _panel.UpdateLayout();
+        _panel.Measure(new Windows.Foundation.Size(Width, double.PositiveInfinity));
+        ResizeTo(Width, Math.Max(80, _panel.DesiredSize.Height), Place);
+    }
+
+    private static List<(string name, string link, string time)> RecentFiles(int count)
+    {
+        var list = new List<(string, string, string)>();
+        try
+        {
+            string dir = Environment.GetFolderPath(Environment.SpecialFolder.Recent);
+            if (dir.Length == 0 || !Directory.Exists(dir))
+                dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Recent");
+            foreach (FileInfo file in new DirectoryInfo(dir).EnumerateFiles("*.lnk").OrderByDescending(f => f.LastWriteTime).Take(40))
+            {
+                string name = System.IO.Path.GetFileNameWithoutExtension(file.Name);
+                string ext = System.IO.Path.GetExtension(name);
+                if (ext.Length < 2 || ext.Length > 6) continue; // папки и служебные записи пропускаем: у файлов есть расширение
+                string stamp = file.LastWriteTime.Date == DateTime.Today ? file.LastWriteTime.ToString("HH:mm") : file.LastWriteTime.ToString("d MMM");
+                list.Add((name, file.FullName, stamp));
+                if (list.Count >= count) break;
+            }
+        }
+        catch (Exception ex) { Log.Write("Недавние файлы: " + ex.Message); }
+        return list;
+    }
+}

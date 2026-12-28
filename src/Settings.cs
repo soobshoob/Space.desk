@@ -1,0 +1,173 @@
+using System;
+using System.IO;
+using System.Text.Json;
+
+namespace GlassShell;
+
+/// <summary>Настройки оболочки. Файл: %LocalAppData%\GlassShell\settings.json</summary>
+public sealed class Settings
+{
+    public string TopTheme { get; set; } = "match";   // auto (контраст с фоном) | match (как фон) | light | dark
+    public string DockTheme { get; set; } = "auto";  // auto (контраст с фоном) | match (как фон) | light | dark
+    public bool Compact { get; set; } = false;
+    public string DockMode { get; set; } = "smart";  // smart | always | reserve
+    public bool HideTaskbar { get; set; } = true;
+    public int Version { get; set; } = 0;
+    public int Transparency { get; set; } = 70;      // 0 — плотное стекло, 100 — почти прозрачное
+    public int IslandMode { get; set; } = 0;         // 0 — ИИ, 1 — система, 2 — музыка
+    public bool PinnedImported { get; set; } = false;
+    public string BatteryStyle { get; set; } = "inside";            // inside — число внутри значка, beside — рядом, icon — только значок
+    public string ClockPlace { get; set; } = "right";               // right | center
+    public string ClockFormat { get; set; } = "ddd d MMM  HH:mm";   // формат даты и времени в полосе
+    public string Tiling { get; set; } = "off";      // off | auto | columns | rows | master | spiral
+    public int TileGap { get; set; } = 4;
+    public bool LiquidGlass { get; set; } = true;
+    public bool WinKeyStart { get; set; } = true;
+    public bool OwnTray { get; set; } = true;
+    public bool OwnAltTab { get; set; } = true;
+    public bool SaverOn { get; set; } = false;
+    public string SaverFolder { get; set; } = "";
+    public int SaverIdleMinutes { get; set; } = 5;
+    public string SaverMotion { get; set; } = "zoom";       // static | zoom | pan
+    public int SaverSeconds { get; set; } = 10;
+    public string SaverTransition { get; set; } = "fade";   // fade | slide | none
+    public bool SaverLock { get; set; } = false;
+    public bool HideSystemOsd { get; set; } = true;
+    public string WeatherCity { get; set; } = "";
+    public string WeatherResolved { get; set; } = "";
+    public string WeatherPlace { get; set; } = "";
+    public double WeatherLatitude { get; set; } = 0;
+    public double WeatherLongitude { get; set; } = 0;
+    public string Language { get; set; } = "uk";            // uk | en
+    public bool BarLabels { get; set; } = true;             // кнопки слева в полосе: подписи или значки
+    public double TextScale { get; set; } = 1.0;            // масштаб текста
+    public int TrayIconSize { get; set; } = 16;             // размер значков трея
+    public int DockIconSize { get; set; } = 36;             // размер значков дока
+    public string DockScreens { get; set; } = "primary";   // primary | cursor | all
+    public bool SpotlightAtCursor { get; set; } = true;
+    public bool WallpaperAuto { get; set; } = false;
+    public string WallpaperDay { get; set; } = "";
+    public string WallpaperNight { get; set; } = "";
+    public bool WallpaperBySun { get; set; } = true;
+    public string WallpaperDayStart { get; set; } = "07:30";
+    public string WallpaperNightStart { get; set; } = "17:30";
+    public bool WallpaperHasPlace { get; set; } = false;
+    public double WallpaperLatitude { get; set; } = 0;
+    public double WallpaperLongitude { get; set; } = 0;
+    public string WallpaperApplied { get; set; } = "";
+    public bool ShowCaffeine { get; set; } = true;   // кнопка «Не засыпать» в верхней полосе
+    public string FileManager { get; set; } = "";    // путь к файловому менеджеру; пусто — OneCommander, если установлен, иначе Проводник
+    public string NotesStyle { get; set; } = "paper";   // paper | system
+    public System.Collections.Generic.List<PinnedApp> Pinned { get; set; } = new();
+    public bool CaffeineDisplay { get; set; } = true;
+    public bool TaskbarHiddenByUs { get; set; } = false;
+    public int TaskbarPrevState { get; set; } = 0;
+
+    public static string Folder
+    {
+        get
+        {
+            // Не «GlassShell»: так называется сторонняя программа, у неё могут быть свои данные в папке с этим именем.
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string dir = Path.Combine(local, "Space.desk");
+            if (!Directory.Exists(dir))
+            {
+                Directory.CreateDirectory(dir);
+                // Программа раньше называлась иначе: один раз забираем свои настройки из прежней папки.
+                try
+                {
+                    string before = Path.Combine(local, "GlassShell-Own", "settings.json");
+                    if (File.Exists(before)) File.Copy(before, Path.Combine(dir, "settings.json"), false);
+                }
+                catch { }
+            }
+            return dir;
+        }
+    }
+
+    private static string FilePath => Path.Combine(Folder, "settings.json");
+
+    /// <summary>Папка, куда писали версии до 1.0. Оттуда один раз забираем свои настройки и больше её не трогаем.</summary>
+    public static string OldFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassShell");
+
+    public static Settings Load()
+    {
+        try
+        {
+            string oldFile = Path.Combine(OldFolder, "settings.json");
+            if (!File.Exists(FilePath) && File.Exists(oldFile))
+            {
+                string text = File.ReadAllText(oldFile);
+                if (text.Contains("\"DockMode\"") && text.Contains("\"TopTheme\"")) File.WriteAllText(FilePath, text); // это наш файл
+            }
+            if (File.Exists(FilePath))
+            {
+                Settings s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+                if (s.Version < 1) { s.Version = 1; s.HideTaskbar = true; } // переход с версии 0.1
+                if (s.Version < 2)
+                {
+                    // Верхняя полоса по умолчанию повторяет фон (на тёмном тёмная), док и поиск — контрастные.
+                    s.Version = 2;
+                    if (s.TopTheme == "auto") s.TopTheme = "match";
+                }
+                return s;
+            }
+        }
+        catch (Exception ex) { Log.Write("Настройки не прочитаны: " + ex.Message); }
+        return new Settings { Version = 2 };
+    }
+
+    public void Save()
+    {
+        try
+        {
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex) { Log.Write("Настройки не сохранены: " + ex.Message); }
+    }
+}
+
+/// <summary>Программа, закреплённая в доке.</summary>
+public sealed class PinnedApp
+{
+    public string Key { get; set; } = "";     // идентификатор приложения или путь к exe в нижнем регистре
+    public string Name { get; set; } = "";
+    public string Launch { get; set; } = "";  // что запускать: путь, ярлык или shell:AppsFolder\…
+    public string Icon { get; set; } = "";    // откуда брать значок
+}
+
+internal static class Log
+{
+    /// <summary>Папка журнала: рядом с проектом, если оболочка запущена из папки разработки, иначе в профиле пользователя.</summary>
+    public static readonly string Folder = FindFolder();
+
+    private static string FindFolder()
+    {
+        try
+        {
+            string project = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+            if (File.Exists(Path.Combine(project, "dev.cmd")))
+            {
+                string logs = Path.Combine(project, "logs");
+                Directory.CreateDirectory(logs);
+                return logs;
+            }
+        }
+        catch { }
+        return Settings.Folder;
+    }
+
+    public static bool DevMode => !string.Equals(Folder, Settings.Folder, StringComparison.OrdinalIgnoreCase);
+
+    private static readonly object Gate = new();
+
+    public static void Write(string text)
+    {
+        try
+        {
+            lock (Gate)
+                File.AppendAllText(Path.Combine(Folder, "log.txt"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {text}{Environment.NewLine}");
+        }
+        catch { /* журнал не должен ронять оболочку */ }
+    }
+}

@@ -1,0 +1,484 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.Win32;
+
+namespace GlassShell;
+
+/// <summary>Состояние одного ИИ-агента, работающего на этом компьютере.</summary>
+internal sealed class AgentInfo
+{
+    public string Name = "";
+    public string Project = "";
+    public string Short = "";
+    public string State = "";
+    public bool Working;
+    public string Now = "";
+    public string Meta = "";
+    public string Folder = "";
+    public IntPtr Window;
+    public List<(string at, string text)> Log = new();
+}
+
+/// <summary>
+/// Читает журналы сеансов Claude Code и Codex в домашней папке пользователя и показывает, чем занят каждый агент.
+/// Данные никуда не отправляются и на диск не копируются.
+/// </summary>
+internal static class AiStatus
+{
+    private static volatile List<AgentInfo> _current = new();
+    public static List<AgentInfo> Current => _current;
+    public static event Action? Changed;
+
+    public static void StartBackground()
+    {
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                try
+                {
+                    List<AgentInfo> list = Scan();
+                    string before = Signature(_current), after = Signature(list);
+                    _current = list;
+                    if (before != after) Changed?.Invoke();
+                }
+                catch (Exception ex) { Log.Write("Состояние ИИ: " + ex.Message); }
+                await Task.Delay(3000);
+            }
+        });
+    }
+
+    /// <summary>Только сведения о наличии журналов (без их содержимого) — для проверки, что агенты находятся.</summary>
+    public static string Diagnostics()
+    {
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string One(string dir, string pattern)
+        {
+            if (!Directory.Exists(dir)) return "папки нет";
+            try
+            {
+                var files = new DirectoryInfo(dir).EnumerateFiles(pattern, SearchOption.AllDirectories).ToList();
+                if (files.Count == 0) return "журналов нет";
+                double minutes = (DateTime.Now - files.Max(f => f.LastWriteTime)).TotalMinutes;
+                return "журналов " + files.Count + ", последняя запись " + (int)minutes + " мин назад";
+            }
+            catch (Exception ex) { return "ошибка: " + ex.Message; }
+        }
+        return "Состояние ИИ: Claude Code — " + One(Path.Combine(home, ".claude", "projects"), "*.jsonl") +
+               "; Codex — " + One(Path.Combine(home, ".codex", "sessions"), "rollout-*.jsonl");
+    }
+
+    private static string Signature(List<AgentInfo> list) => string.Join("|", list.Select(a => a.Name + a.Project + a.Short + a.State));
+
+    private static List<AgentInfo> Scan()
+    {
+        var list = new List<AgentInfo>();
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Collect(list, Path.Combine(home, ".claude", "projects"), "*.jsonl", "Claude Code");
+        Collect(list, Path.Combine(home, ".codex", "sessions"), "rollout-*.jsonl", "Codex");
+        CollectApps(list);
+        return list;
+    }
+
+    // Настольные приложения ИИ не сообщают наружу, чем занят агент. Для них показываем только,
+    // что приложение открыто и есть ли у него заметная нагрузка на процессор.
+    private static readonly (string process, string name)[] DesktopApps = { ("claude", "Claude"), ("ChatGPT", "ChatGPT"), ("Codex", "Codex") };
+    private static readonly Dictionary<string, (TimeSpan cpu, DateTime at, int hot)> Load = new();
+
+    private static void CollectApps(List<AgentInfo> list)
+    {
+        List<WinInfo> windows = WindowTracker.Snapshot();
+        foreach (var (process, name) in DesktopApps)
+        {
+            Process[] all;
+            try { all = Process.GetProcessesByName(process); } catch { continue; }
+            if (all.Length == 0) { Load.Remove(process); continue; }
+            TimeSpan total = TimeSpan.Zero;
+            foreach (Process p in all)
+            {
+                try { total += p.TotalProcessorTime; } catch { }
+                p.Dispose();
+            }
+
+            DateTime now = DateTime.Now;
+            int hot = 0;
+            double share = 0;
+            if (Load.TryGetValue(process, out var last))
+            {
+                double seconds = (now - last.at).TotalSeconds;
+                if (seconds > 0.5) share = (total - last.cpu).TotalSeconds / seconds; // доля одного ядра
+                // Нагрузка выше 8 % ядра считается работой; состояние держится несколько замеров, чтобы не мигало.
+                hot = share > 0.08 ? Math.Min(last.hot + 2, 4) : Math.Max(last.hot - 1, 0);
+            }
+            Load[process] = (total, now, hot);
+
+            WinInfo? window = windows.FirstOrDefault(w => string.Equals(Path.GetFileNameWithoutExtension(w.ExePath), process, StringComparison.OrdinalIgnoreCase));
+            bool working = hot >= 2;
+            list.Add(new AgentInfo
+            {
+                Name = name,
+                Project = "приложение",
+                Working = working,
+                State = working ? "Работает" : "Ожидает",
+                Short = working ? "идёт работа" : "ожидает",
+                Now = working ? "Приложение сейчас активно работает." : "Заметной активности нет.",
+                Meta = $"Оценка по нагрузке на процессор ({share * 100:0} % ядра): приложение не сообщает, что именно делает агент.",
+                Window = window?.Hwnd ?? IntPtr.Zero,
+            });
+        }
+    }
+
+    private static void Collect(List<AgentInfo> list, string dir, string pattern, string name)
+    {
+        if (!Directory.Exists(dir)) return;
+        DateTime limit = DateTime.Now.AddMinutes(-30);
+        IEnumerable<FileInfo> files;
+        try
+        {
+            files = new DirectoryInfo(dir).EnumerateFiles(pattern, SearchOption.AllDirectories)
+                .Where(f => f.LastWriteTime > limit).OrderByDescending(f => f.LastWriteTime).Take(4).ToList();
+        }
+        catch { return; }
+        foreach (FileInfo file in files)
+        {
+            try
+            {
+                AgentInfo? info = Parse(file, name);
+                if (info != null) list.Add(info);
+            }
+            catch { /* файл в этот момент пишется: в следующий раз прочитаем */ }
+        }
+    }
+
+    private static string Tail(FileInfo file, int bytes)
+    {
+        using var fs = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        long start = Math.Max(0, fs.Length - bytes);
+        fs.Seek(start, SeekOrigin.Begin);
+        var buffer = new byte[fs.Length - start];
+        int read = 0;
+        while (read < buffer.Length)
+        {
+            int n = fs.Read(buffer, read, buffer.Length - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        string text = Encoding.UTF8.GetString(buffer, 0, read);
+        if (start > 0)
+        {
+            int nl = text.IndexOf('\n');
+            if (nl >= 0) text = text.Substring(nl + 1); // первая строка обрезана
+        }
+        return text;
+    }
+
+    private static AgentInfo? Parse(FileInfo file, string name)
+    {
+        var info = new AgentInfo { Name = name };
+        string lastKind = "";
+        bool endTurn = false;
+        foreach (string line in Tail(file, 128 * 1024).Split('\n'))
+        {
+            if (line.Length < 2 || line[0] != '{') continue;
+            JsonDocument doc;
+            try { doc = JsonDocument.Parse(line); } catch { continue; }
+            using (doc)
+            {
+                JsonElement root = doc.RootElement;
+                string at = Time(Str(root, "timestamp"));
+                string cwd = Str(root, "cwd");
+                JsonElement payload = default;
+                bool hasPayload = root.TryGetProperty("payload", out payload) && payload.ValueKind == JsonValueKind.Object;
+                if (cwd.Length == 0 && hasPayload) cwd = Str(payload, "cwd");
+                if (cwd.Length > 0) info.Folder = cwd;
+
+                string type = Str(root, "type");
+                if (type == "assistant" && root.TryGetProperty("message", out JsonElement message))
+                {
+                    // Claude Code
+                    lastKind = "assistant";
+                    endTurn = Str(message, "stop_reason") == "end_turn";
+                    if (message.TryGetProperty("content", out JsonElement content) && content.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (JsonElement part in content.EnumerateArray())
+                        {
+                            string partType = Str(part, "type");
+                            if (partType == "tool_use")
+                            {
+                                JsonElement input = default;
+                                part.TryGetProperty("input", out input);
+                                Step(info, at, Describe(Str(part, "name"), input));
+                            }
+                            else if (partType == "text")
+                            {
+                                string text = Clean(Str(part, "text"), 110);
+                                if (text.Length > 0) info.Now = text;
+                            }
+                        }
+                    }
+                }
+                else if (type == "user") { lastKind = "user"; endTurn = false; }
+                else if (hasPayload)
+                {
+                    // Codex
+                    string payloadType = Str(payload, "type");
+                    if (payloadType is "function_call" or "local_shell_call" or "custom_tool_call")
+                    {
+                        lastKind = "assistant"; endTurn = false;
+                        string args = Str(payload, "arguments");
+                        string detail = "";
+                        if (args.Length > 0)
+                        {
+                            try
+                            {
+                                using JsonDocument a = JsonDocument.Parse(args);
+                                detail = a.RootElement.TryGetProperty("command", out JsonElement c) ? Clean(c.ToString(), 70) : "";
+                            }
+                            catch { }
+                        }
+                        Step(info, at, detail.Length > 0 ? "Команда: " + detail : "Вызов: " + Str(payload, "name"));
+                    }
+                    else if (payloadType == "agent_message")
+                    {
+                        lastKind = "assistant"; endTurn = true;
+                        string text = Clean(Str(payload, "message"), 110);
+                        if (text.Length > 0) info.Now = text;
+                    }
+                    else if (payloadType == "message" && Str(payload, "role") == "assistant")
+                    {
+                        lastKind = "assistant"; endTurn = true;
+                        if (payload.TryGetProperty("content", out JsonElement content) && content.ValueKind == JsonValueKind.Array)
+                            foreach (JsonElement part in content.EnumerateArray())
+                            {
+                                string text = Clean(Str(part, "text"), 110);
+                                if (text.Length > 0) info.Now = text;
+                            }
+                    }
+                    else if (payloadType is "user_message" || (payloadType == "message" && Str(payload, "role") == "user")) { lastKind = "user"; endTurn = false; }
+                }
+            }
+        }
+
+        double idle = (DateTime.Now - file.LastWriteTime).TotalSeconds;
+        info.Working = idle < 25;
+        info.Project = info.Folder.Length > 0 ? Path.GetFileName(info.Folder.TrimEnd('\\', '/')) : (file.Directory?.Name ?? "");
+        if (info.Log.Count > 0 && (info.Working || info.Now.Length == 0)) info.Now = info.Log[^1].text;
+        if (info.Working) { info.State = "Работает"; info.Short = info.Log.Count > 0 ? Clean(info.Log[^1].text, 34) : "работает"; }
+        else if (lastKind == "assistant" && endTurn) { info.State = "Ждёт ответа"; info.Short = "ждёт ответа"; }
+        else { info.State = "Пауза"; info.Short = "нет активности " + Math.Max(1, (int)(idle / 60)) + " мин"; }
+        info.Meta = "Последняя запись в " + file.LastWriteTime.ToString("HH:mm");
+        if (info.Log.Count > 3) info.Log = info.Log.GetRange(info.Log.Count - 3, 3);
+        return info;
+    }
+
+    private static void Step(AgentInfo info, string at, string text)
+    {
+        if (text.Length == 0) return;
+        info.Log.Add((at, text));
+        if (info.Log.Count > 12) info.Log.RemoveAt(0);
+    }
+
+    private static string Describe(string tool, JsonElement input)
+    {
+        string file = input.ValueKind == JsonValueKind.Object ? Str(input, "file_path") : "";
+        if (file.Length == 0 && input.ValueKind == JsonValueKind.Object) file = Str(input, "path");
+        string fileName = file.Length > 0 ? Path.GetFileName(file) : "";
+        string Arg(string key) => input.ValueKind == JsonValueKind.Object ? Clean(Str(input, key), 70) : "";
+        return tool switch
+        {
+            "Edit" or "MultiEdit" or "Write" or "NotebookEdit" => "Правит " + fileName,
+            "Read" => "Читает " + fileName,
+            "Bash" or "PowerShell" => "Команда: " + (Arg("description").Length > 0 ? Arg("description") : Arg("command")),
+            "Grep" or "Glob" => "Ищет: " + Arg("pattern"),
+            "Task" or "Agent" => "Запускает помощника: " + Arg("description"),
+            "WebSearch" => "Ищет в сети: " + Arg("query"),
+            "WebFetch" => "Читает страницу",
+            "TodoWrite" or "TaskCreate" or "TaskUpdate" => "Обновляет список задач",
+            "" => "",
+            _ => tool,
+        };
+    }
+
+    private static string Str(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+
+    private static string Time(string iso) => DateTime.TryParse(iso, out DateTime t) ? t.ToLocalTime().ToString("HH:mm") : "";
+
+    private static string Clean(string text, int max)
+    {
+        text = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        while (text.Contains("  ")) text = text.Replace("  ", " ");
+        return text.Length > max ? text.Substring(0, max - 1) + "…" : text;
+    }
+}
+
+/// <summary>Что сейчас играет (любой проигрыватель, который сообщает об этом системе).</summary>
+internal static class Media
+{
+    private static Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager? _manager;
+    public static string Text { get; private set; } = "";
+    public static bool Playing { get; private set; }
+
+    public static async Task UpdateAsync()
+    {
+        try
+        {
+            _manager ??= await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            var session = _manager.GetCurrentSession();
+            if (session == null) { Text = ""; Playing = false; return; }
+            var props = await session.TryGetMediaPropertiesAsync();
+            string title = props?.Title ?? "", artist = props?.Artist ?? "";
+            Text = artist.Length > 0 && title.Length > 0 ? title + " · " + artist : title;
+            Playing = session.GetPlaybackInfo()?.PlaybackStatus == Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        }
+        catch { Text = ""; Playing = false; }
+    }
+
+    public static async Task ToggleAsync()
+    {
+        try
+        {
+            var session = _manager?.GetCurrentSession();
+            if (session != null) await session.TryTogglePlayPauseAsync();
+        }
+        catch { }
+    }
+
+    public static async Task SkipAsync(bool next)
+    {
+        try
+        {
+            var session = _manager?.GetCurrentSession();
+            if (session == null) return;
+            if (next) await session.TrySkipNextAsync(); else await session.TrySkipPreviousAsync();
+        }
+        catch { }
+    }
+}
+
+/// <summary>Используется ли сейчас микрофон какой-нибудь программой.</summary>
+internal static class Microphone
+{
+    private const string Root = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+
+    public static bool InUse()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(Root);
+            if (key == null) return false;
+            if (AnyActive(key)) return true;
+            using RegistryKey? nonPackaged = key.OpenSubKey("NonPackaged");
+            return nonPackaged != null && AnyActive(nonPackaged);
+        }
+        catch { return false; }
+    }
+
+    private static bool AnyActive(RegistryKey parent)
+    {
+        foreach (string name in parent.GetSubKeyNames())
+        {
+            if (name == "NonPackaged") continue;
+            using RegistryKey? sub = parent.OpenSubKey(name);
+            object? start = sub?.GetValue("LastUsedTimeStart"), stop = sub?.GetValue("LastUsedTimeStop");
+            if (start is long s && s != 0 && stop is long e && e == 0) return true;
+        }
+        return false;
+    }
+}
+
+/// <summary>Запуск оболочки вместе с Windows.</summary>
+internal static class Autostart
+{
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    // Запись «GlassShell» в автозапуске принадлежит сторонней программе с таким же названием: её не трогаем.
+    private const string ValueName = "Space.desk";
+    private const string OldValueName = "GlassShell-Own"; // прежнее название этой же программы
+
+    /// <summary>После переименования программы переносит свою запись автозапуска на новое имя.</summary>
+    public static void Migrate()
+    {
+        try
+        {
+            using RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (key.GetValue(OldValueName) == null) return;
+            key.DeleteValue(OldValueName, false);
+            key.SetValue(ValueName, "\"" + Environment.ProcessPath + "\" --guard");
+            Log.Write("Автозапуск перенесён на новое имя программы");
+        }
+        catch (Exception ex) { Log.Write("Автозапуск, перенос: " + ex.Message); }
+    }
+
+    public static string RawValue
+    {
+        get
+        {
+            try { using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey); return key?.GetValue(ValueName)?.ToString() ?? "нет"; }
+            catch { return "ошибка"; }
+        }
+    }
+
+    public static bool Enabled
+    {
+        get
+        {
+            try { using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey); return key?.GetValue(ValueName) != null; }
+            catch { return false; }
+        }
+        set
+        {
+            try
+            {
+                using RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey);
+                if (value) key.SetValue(ValueName, "\"" + Environment.ProcessPath + "\" --guard");
+                else key.DeleteValue(ValueName, false);
+            }
+            catch (Exception ex) { Log.Write("Автозапуск: " + ex.Message); }
+        }
+    }
+}
+
+/// <summary>
+/// Сторож: запускает оболочку отдельным процессом и поднимает её заново, если она упала.
+/// После нескольких падений подряд возвращает панель задач Windows и останавливается.
+/// </summary>
+internal static class Guard
+{
+    public static void Run()
+    {
+        _ = Task.Run(() =>
+        {
+            var crashes = new List<DateTime>();
+            while (true)
+            {
+                int code;
+                try
+                {
+                    using Process child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--child") { UseShellExecute = false })!;
+                    child.WaitForExit();
+                    code = child.ExitCode;
+                }
+                catch (Exception ex) { Log.Write("Сторож: " + ex.Message); code = -1; }
+
+                if (code == 0) break; // оболочку закрыли обычным способом
+                crashes.Add(DateTime.Now);
+                crashes.RemoveAll(t => (DateTime.Now - t).TotalMinutes > 2);
+                Log.Write("Сторож: оболочка завершилась с кодом " + code + ", перезапуск");
+                if (crashes.Count >= 4)
+                {
+                    Log.Write("Сторож: слишком много падений подряд, останавливаюсь");
+                    break;
+                }
+            }
+            App.LoadSettings();
+            Taskbar.Restore();
+            Environment.Exit(0);
+        });
+    }
+}

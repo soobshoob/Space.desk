@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>GlassShell</RootNamespace>
+    <AssemblyName>Space.desk</AssemblyName>
+    <Product>Space.desk</Product>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <Platform Condition="'$(Platform)' == ''">x64</Platform>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <OutputPath>..\dist\</OutputPath>
+    <Version>1.9.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.*" />
+    <PackageReference Include="System.Management" Version="10.*" />
+  </ItemGroup>
+  <!-- Установщик: собирается, когда рядом с проектом лежит файл make-setup.flag. Итог: release\Space.desk-Setup.exe -->
+  <Target Name="MakeSetup" AfterTargets="Build" Condition="Exists('..\make-setup.flag')">
+    <ItemGroup>
+      <PayloadFiles Include="$(OutputPath)**\*" Exclude="$(OutputPath)**\*.pdb;$(OutputPath)GlassShell*" />
+    </ItemGroup>
+    <RemoveDir Directories="..\setup\obj\payload" />
+    <Copy SourceFiles="@(PayloadFiles)" DestinationFiles="@(PayloadFiles->'..\setup\obj\payload\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <ZipDirectory SourceDirectory="..\setup\obj\payload" DestinationFile="..\setup\payload.zip" Overwrite="true" />
+    <Exec Command="dotnet build ..\setup\Setup.csproj -c Release -o ..\release -nologo &gt; ..\setup-out.log 2&gt;&amp;1" ContinueOnError="true" />
+    <RemoveDir Directories="..\setup\obj\payload" />
+    <Delete Files="..\make-setup.flag" />
+  </Target>
+  <!-- Разовый запуск цикла сборки под новым именем: срабатывает, только пока рядом лежит файл start-loop.flag -->
+  <Target Name="StartDevLoop" AfterTargets="Build" Condition="Exists('..\start-loop.flag')">
+    <Exec Command="start &quot;&quot; cmd /c &quot;..\dev-loop.cmd&quot;" ContinueOnError="true" />
+  </Target>
+</Project>

@@ -1,0 +1,71 @@
+<Window
+    x:Class="GlassShell.DockWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Root">
+        <StackPanel x:Name="Items" Orientation="Horizontal" Spacing="6" Padding="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+
+            <!-- Пуск -->
+            <Button x:Name="StartButton" Width="48" Height="48" Padding="0" BorderThickness="0" CornerRadius="14"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}" Click="Start_Click" RightTapped="Start_RightTapped">
+                <Grid Width="20" Height="20" RowSpacing="2" ColumnSpacing="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition />
+                        <RowDefinition />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition />
+                    </Grid.ColumnDefinitions>
+                    <Rectangle Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Column="1" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="1" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="1" Grid.Column="1" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                </Grid>
+            </Button>
+
+            <!-- Все приложения -->
+            <Button x:Name="AppsButton" Width="48" Height="48" Padding="0" BorderThickness="0" CornerRadius="14"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}" Click="Apps_Click">
+                <Grid Width="20" Height="20" RowSpacing="3" ColumnSpacing="3">
+                    <Grid.RowDefinitions>
+                        <RowDefinition />
+                        <RowDefinition />
+                        <RowDefinition />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition />
+                        <ColumnDefinition />
+                    </Grid.ColumnDefinitions>
+                    <Rectangle Grid.Row="0" Grid.Column="0" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="0" Grid.Column="1" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="0" Grid.Column="2" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="1" Grid.Column="0" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="1" Grid.Column="1" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="1" Grid.Column="2" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="2" Grid.Column="0" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="2" Grid.Column="1" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Rectangle Grid.Row="2" Grid.Column="2" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                </Grid>
+            </Button>
+
+            <Rectangle Width="1" Height="30" Margin="2,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+            <!-- закреплённые и запущенные программы добавляются из кода -->
+            <StackPanel x:Name="AppsPanel" Orientation="Horizontal" Spacing="6" />
+
+            <Rectangle x:Name="TailDivider" Width="1" Height="30" Margin="2,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+            <Button Width="48" Height="48" Padding="0" BorderThickness="0" CornerRadius="14"
+                    x:Name="DownloadsButton" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Click="Downloads_Click">
+                <FontIcon Glyph="&#xE8B7;" FontSize="20" />
+            </Button>
+            <Button x:Name="BinButton" Width="48" Height="48" Padding="0" BorderThickness="0" CornerRadius="14"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}" Click="Bin_Click">
+                <FontIcon Glyph="&#xE74D;" FontSize="20" />
+            </Button>
+        </StackPanel>
+        <Border x:Name="Rim" BorderThickness="1" CornerRadius="22" IsHitTestVisible="False" />
+    </Grid>
+</Window>

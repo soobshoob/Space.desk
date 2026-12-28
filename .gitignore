@@ -1,0 +1,21 @@
+# build output
+dist/
+release/
+bin/
+obj/
+setup/payload.zip
+*.user
+.vs/
+
+# local development loop and logs
+logs/
+claude/
+build.go
+build.request
+build.status
+build.log
+build-out.log
+setup-out.log
+make-setup.flag
+start-loop.flag
+dev.cmd

@@ -1,0 +1,506 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
+using Windows.UI;
+using static GlassShell.Native;
+
+namespace GlassShell;
+
+public sealed partial class DockWindow : Window
+{
+    private const int MarginBottom = 14; // отступ от нижнего края, в независимых от масштаба единицах
+    private const double DockRadius = 22;
+
+    /// <summary>Программа в доке: закреплённая, запущенная или и то и другое.</summary>
+    private sealed class DockItem
+    {
+        public string Key = "";
+        public string Name = "";
+        public string Launch = "";
+        public string Icon = "";
+        public bool Pinned;
+        public List<WinInfo> Windows = new();
+    }
+
+    private readonly IntPtr _hwnd;
+    private readonly GlassBackdrop _glass = new();
+    private readonly AppBar _appBar;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private readonly DispatcherTimer _slide = new() { Interval = TimeSpan.FromMilliseconds(15) };
+    private readonly List<string> _order = new();                       // порядок появления запущенных программ
+    private readonly Dictionary<string, string> _names = new();        // описания exe-файлов
+    private List<DockItem> _items = new();
+    private string _signature = "";
+    private RECT _monitor;
+    private RECT _shown;      // место дока, когда он виден
+    private int _hiddenTop;   // верх окна, когда док спрятан
+    private int _currentTop;
+    private int _targetTop;
+    private int _width, _height;
+    private bool _dark;
+    private bool _wantShown = true;
+    private bool _menuOpen;
+    private bool _placed;
+    private int _hoverTicks;
+    private bool _backgroundDark;
+    private DateTime _leftAt = DateTime.MinValue;
+    private int _tick;
+
+    public IntPtr Hwnd => _hwnd;
+    public bool IsDark => _dark;
+
+    /// <summary>Монитор дополнительного дока; у основного дока здесь ноль.</summary>
+    public IntPtr MonitorHandle { get; }
+    private bool Secondary => MonitorHandle != IntPtr.Zero;
+    private IntPtr _current;   // монитор, на котором док стоит сейчас
+
+    public DockWindow() : this(IntPtr.Zero) { }
+
+    public DockWindow(IntPtr monitor)
+    {
+        MonitorHandle = monitor;
+        InitializeComponent();
+        _hwnd = PanelWindow.Setup(this, rounded: false);
+        _appBar = new AppBar(_hwnd);
+        SystemBackdrop = _glass;
+
+        ImportPinned();
+        _timer.Tick += (_, _) => Tick();
+        _slide.Tick += (_, _) => SlideStep();
+        Apps.Changed += () => DispatcherQueue.TryEnqueue(() => RefreshApps(force: true));
+    }
+
+    public void ApplySettings()
+    {
+        ToolTipService.SetToolTip(StartButton, L.T("Пуск"));
+        ToolTipService.SetToolTip(AppsButton, L.T("Все приложения"));
+        ToolTipService.SetToolTip(BinButton, L.T("Корзина"));
+        RefreshApps(force: true);
+        Layout();
+        UpdateTheme(force: true);
+        _timer.Start();
+    }
+
+    public void Shutdown()
+    {
+        _timer.Stop();
+        _slide.Stop();
+        _appBar.Remove();
+    }
+
+    internal void OpenStart() => App.StartPopup.Toggle(_shown, _dark);
+
+    internal string DebugState() =>
+        $"Док: режим {App.Settings.DockMode}, виден {_wantShown}, верх {_currentTop} (показан {_shown.Top}, спрятан {_hiddenTop}), ширина {_width}; " +
+        $"активное окно: {ClassOf(Foreground.Hwnd)} [{Foreground.Bounds.Left},{Foreground.Bounds.Top},{Foreground.Bounds.Right},{Foreground.Bounds.Bottom}], " +
+        $"рабочий стол {Foreground.IsDesktop}, полный экран {Foreground.IsFullscreen}, тёмный {_dark}";
+
+    // ---------- размещение ----------
+
+    private void Layout()
+    {
+        // Основной док: на главном мониторе или на том, где сейчас курсор. Дополнительный — на своём мониторе.
+        if (Secondary) _current = MonitorHandle;
+        else if (App.Settings.DockScreens != "cursor" || _current == IntPtr.Zero) _current = MonitorFromPoint(new POINT { X = 0, Y = 0 }, 1);
+        _monitor = InfoOf(_current).rcMonitor;
+        if (MonitorFromWindow(_hwnd, 2) != _current)
+        {
+            // Сначала переносим окно на нужный монитор: от него зависит масштаб.
+            SetWindowPos(_hwnd, IntPtr.Zero, _monitor.Left + 40, _monitor.Bottom - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        double scale = PanelWindow.ScaleOf(_hwnd);
+        // На дополнительном доке только «Пуск», все приложения и окна этого монитора.
+        Visibility extra = Secondary ? Visibility.Collapsed : Visibility.Visible;
+        DownloadsButton.Visibility = extra;
+        BinButton.Visibility = extra;
+        TailDivider.Visibility = extra;
+
+        Items.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _width = (int)Math.Ceiling(Math.Max(Items.DesiredSize.Width, 200) * scale);
+        _height = (int)Math.Ceiling(64 * scale);
+        int margin = (int)Math.Round(MarginBottom * scale);
+
+        int left = _monitor.Left + (_monitor.Width - _width) / 2;
+        int top = _monitor.Bottom - margin - _height;
+        _shown = new RECT { Left = left, Top = top, Right = left + _width, Bottom = top + _height };
+        _hiddenTop = _monitor.Bottom + 2;
+
+        if (App.Settings.DockMode == "reserve") _appBar.Reserve(ABE_BOTTOM, _monitor, _height + 2 * margin);
+        else _appBar.Remove();
+
+        if (!_placed)
+        {
+            _placed = true;
+            _wantShown = App.Settings.DockMode != "always";
+        }
+        _targetTop = _wantShown ? _shown.Top : _hiddenTop;
+        if (!_slide.IsEnabled) _currentTop = _targetTop;
+        SetWindowPos(_hwnd, IntPtr.Zero, left, _currentTop, _width, _height, SWP_NOZORDER | SWP_NOACTIVATE);
+        PanelWindow.Round(_hwnd, _width, _height, DockRadius * scale);
+    }
+
+    private void Tick()
+    {
+        try
+        {
+            _tick++;
+            if (!Secondary && App.Settings.DockScreens == "cursor")
+            {
+                // Док переезжает на монитор, где сейчас курсор.
+                GetCursorPos(out POINT at);
+                IntPtr under = MonitorFromPoint(at, 2);
+                if (under != IntPtr.Zero && under != _current && !_menuOpen && !App.StartOpen) { _current = under; _slide.Stop(); Layout(); UpdateTheme(force: true); }
+            }
+            Foreground.Update(_monitor);
+            if (_tick % 5 == 0) RefreshApps(force: false);
+
+            bool show = DecideShown();
+            if (show != _wantShown)
+            {
+                _wantShown = show;
+                _targetTop = show ? _shown.Top : _hiddenTop;
+                _slide.Start();
+            }
+            if (_tick % 3 == 0) UpdateTheme(force: false);
+            HoverDownloads();
+        }
+        catch (Exception ex) { Log.Write("Док: " + ex.Message); }
+    }
+
+    private RECT RectOf(FrameworkElement element)
+    {
+        double scale = PanelWindow.ScaleOf(_hwnd);
+        Point p = element.TransformToVisual(null).TransformPoint(new Point(0, 0));
+        int left = _shown.Left + (int)(p.X * scale), top = _currentTop + (int)(p.Y * scale);
+        return new RECT { Left = left, Top = top, Right = left + (int)(element.ActualWidth * scale), Bottom = top + (int)(element.ActualHeight * scale) };
+    }
+
+    private RECT DownloadsRect()
+    {
+        double scale = PanelWindow.ScaleOf(_hwnd);
+        Point p = DownloadsButton.TransformToVisual(null).TransformPoint(new Point(0, 0));
+        int left = _shown.Left + (int)(p.X * scale), top = _currentTop + (int)(p.Y * scale);
+        return new RECT { Left = left, Top = top, Right = left + (int)(DownloadsButton.ActualWidth * scale), Bottom = top + (int)(DownloadsButton.ActualHeight * scale) };
+    }
+
+    /// <summary>Курсор задержался над кнопкой «Загрузки» — раскрываем веер недавних файлов.</summary>
+    private void HoverDownloads()
+    {
+        if (Secondary || _currentTop != _shown.Top || App.StartOpen) { _hoverTicks = 0; return; }
+        GetCursorPos(out POINT c);
+        RECT r = DownloadsRect();
+        bool over = c.X >= r.Left && c.X <= r.Right && c.Y >= r.Top && c.Y <= r.Bottom;
+        _hoverTicks = over ? _hoverTicks + 1 : 0;
+        if (_hoverTicks == 2) App.StackPopup.Open(r, _dark);
+    }
+
+    internal void DebugStack() => App.StackPopup.Open(DownloadsRect(), _dark, hold: true);
+
+    /// <summary>Виден ли док: зависит от режима, активного окна и курсора.</summary>
+    private bool DecideShown()
+    {
+        string mode = App.Settings.DockMode;
+        GetCursorPos(out POINT cursor);
+
+        bool overDock = cursor.X >= _shown.Left - 24 && cursor.X <= _shown.Right + 24 && cursor.Y >= _shown.Top - 12;
+        bool atEdge = cursor.Y >= _monitor.Bottom - 2 && cursor.X >= _shown.Left - 60 && cursor.X <= _shown.Right + 60;
+
+        if (_menuOpen || App.StartOpen || App.StackOpen || App.PreviewOpen || App.SystemMenuOpen) return true; // пока открыто меню, док не уезжает
+        if (Foreground.IsFullscreen) return false;           // в полноэкранном режиме док не показывается
+        if (mode == "reserve") return true;                  // место занято, док всегда на виду
+
+        bool covered = mode == "always" || (!Foreground.IsDesktop && Foreground.Hwnd != IntPtr.Zero && Foreground.Bounds.Intersects(_shown));
+        if (!covered) return true;
+
+        // Док спрятан: выезжает от нижнего края и остаётся, пока курсор над ним.
+        if (atEdge || (_wantShown && overDock)) { _leftAt = DateTime.MinValue; return true; }
+        if (_wantShown)
+        {
+            if (_leftAt == DateTime.MinValue) _leftAt = DateTime.Now;
+            return (DateTime.Now - _leftAt).TotalMilliseconds < 500; // небольшая задержка перед уходом
+        }
+        return false;
+    }
+
+    private void SlideStep()
+    {
+        int distance = _targetTop - _currentTop;
+        if (Math.Abs(distance) <= 2)
+        {
+            _currentTop = _targetTop;
+            _slide.Stop();
+        }
+        else _currentTop += (int)Math.Ceiling(Math.Abs(distance) * 0.35) * Math.Sign(distance);
+        SetWindowPos(_hwnd, IntPtr.Zero, _shown.Left, _currentTop, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    // ---------- тема ----------
+
+    private void UpdateTheme(bool force)
+    {
+        string mode = App.Settings.DockTheme;
+        bool dark = _dark;
+        if (mode == "dark") dark = true;
+        else if (mode == "light") dark = false;
+        else if (_shown.Width > 0)
+        {
+            double scale = PanelWindow.ScaleOf(_hwnd);
+            // Док виден: меряем полоску над ним. Спрятан: меряем само место, куда он выедет.
+            RECT probe = _currentTop == _shown.Top
+                ? new RECT { Left = _shown.Left, Right = _shown.Right, Top = _shown.Top - (int)(50 * scale), Bottom = _shown.Top - (int)(3 * scale) }
+                : _shown;
+            if (_currentTop == _shown.Top || _currentTop == _hiddenTop)
+                dark = ThemeSampler.Resolve(mode, probe, ref _backgroundDark, _dark);
+        }
+        if (dark == _dark && !force) return;
+        _dark = dark;
+        Root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+        Rim.BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(0x33, 255, 255, 255) : Color.FromArgb(0xB0, 255, 255, 255));
+        _glass.SetDark(dark);
+        RefreshApps(force: true);
+    }
+
+    // ---------- программы ----------
+
+    /// <summary>При первом запуске переносит в док ярлыки, закреплённые на панели задач Windows.</summary>
+    private static void ImportPinned()
+    {
+        Settings s = App.Settings;
+        if (s.PinnedImported) return;
+        try
+        {
+            string folder = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+            if (Directory.Exists(folder))
+            {
+                foreach (string link in Directory.GetFiles(folder, "*.lnk").OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase).Take(12))
+                {
+                    string target = ShellIcons.ResolveLink(link);
+                    string key = target.Length > 0 ? target.ToLowerInvariant() : link.ToLowerInvariant();
+                    if (s.Pinned.Any(p => p.Key == key)) continue;
+                    s.Pinned.Add(new PinnedApp { Key = key, Name = System.IO.Path.GetFileNameWithoutExtension(link), Launch = link, Icon = link });
+                }
+            }
+        }
+        catch (Exception ex) { Log.Write("Перенос закреплённых программ: " + ex.Message); }
+        s.PinnedImported = true;
+        s.Save();
+        Log.Write("В док перенесено закреплённых программ: " + s.Pinned.Count);
+    }
+
+    private string NameFor(WinInfo window)
+    {
+        if (window.Aumid.Length > 0)
+        {
+            AppEntry? app = Apps.ById(window.Aumid);
+            if (app != null) return app.Name;
+        }
+        if (window.ExePath.Length > 0)
+        {
+            if (_names.TryGetValue(window.ExePath, out string? cached)) return cached;
+            string name = System.IO.Path.GetFileNameWithoutExtension(window.ExePath);
+            try
+            {
+                string? description = FileVersionInfo.GetVersionInfo(window.ExePath).FileDescription;
+                if (!string.IsNullOrWhiteSpace(description)) name = description;
+            }
+            catch { }
+            _names[window.ExePath] = name;
+            return name;
+        }
+        return window.Title;
+    }
+
+    private void RefreshApps(bool force)
+    {
+        List<WinInfo> windows = WindowTracker.Snapshot();
+        if (Secondary) windows = windows.Where(w => MonitorFromWindow(w.Hwnd, 2) == MonitorHandle).ToList();
+        else if (App.Settings.DockScreens == "all")
+        {
+            // Как в Windows: окна других мониторов показывает док того монитора.
+            var others = App.ExtraDocks.Select(x => x.MonitorHandle).ToHashSet();
+            windows = windows.Where(w => !others.Contains(MonitorFromWindow(w.Hwnd, 2))).ToList();
+        }
+        var byKey = windows.GroupBy(w => w.Key).ToDictionary(g => g.Key, g => g.ToList());
+        foreach (string key in byKey.Keys) if (!_order.Contains(key)) _order.Add(key);
+        _order.RemoveAll(k => !byKey.ContainsKey(k));
+
+        var items = new List<DockItem>();
+        foreach (PinnedApp pin in Secondary ? new List<PinnedApp>() : App.Settings.Pinned)
+        {
+            items.Add(new DockItem
+            {
+                Key = pin.Key, Name = pin.Name, Launch = pin.Launch, Icon = pin.Icon, Pinned = true,
+                Windows = byKey.TryGetValue(pin.Key, out var list) ? list : new List<WinInfo>(),
+            });
+        }
+        foreach (string key in _order)
+        {
+            if (items.Any(i => i.Key == key)) continue;
+            List<WinInfo> list = byKey[key];
+            WinInfo first = list[0];
+            string source = first.Aumid.Length > 0 ? @"shell:AppsFolder\" + first.Aumid : first.ExePath;
+            items.Add(new DockItem { Key = key, Name = NameFor(first), Launch = source, Icon = source, Windows = list });
+        }
+
+        Ui.Dark = _dark;
+        IntPtr active = Foreground.Hwnd;
+        string signature = _dark + "|" + string.Join("|", items.Select(i => i.Key + (i.Windows.Count > 0 ? "+" : "-") + (i.Windows.Any(w => w.Hwnd == active) ? "*" : "")));
+        _items = items;
+        if (signature == _signature && !force) return;
+        _signature = signature;
+
+        AppsPanel.Children.Clear();
+        foreach (DockItem item in items) AppsPanel.Children.Add(MakeButton(item, active));
+        Layout();
+    }
+
+    private FrameworkElement MakeButton(DockItem item, IntPtr active)
+    {
+        bool running = item.Windows.Count > 0;
+        bool isActive = item.Windows.Any(w => w.Hwnd == active);
+
+        double size = Math.Clamp(App.Settings.DockIconSize, 24, 44);
+        var image = new Image { Width = size, Height = size };
+        _ = Ui.LoadIconAsync(image, item.Icon, 96);
+        var button = new Button
+        {
+            Width = 48,
+            Height = 48,
+            Padding = new Thickness(0),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(14),
+            Background = isActive ? Ui.Press : Ui.Clear,
+            Content = image,
+        };
+        if (!running) ToolTipService.SetToolTip(button, item.Name);
+        button.Click += (_, _) => { App.Preview.HidePopup(); Activate(item); };
+        if (running)
+        {
+            // Курсор задержался над значком — показываем уменьшенные окна программы.
+            DispatcherTimer? wait = null;
+            button.PointerEntered += (_, _) =>
+            {
+                wait ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(380) };
+                wait.Tick -= Show;
+                wait.Tick += Show;
+                wait.Start();
+            };
+            button.PointerExited += (_, _) => wait?.Stop();
+            void Show(object? sender, object e)
+            {
+                wait?.Stop();
+                if (_menuOpen || _currentTop != _shown.Top) return;
+                App.Preview.Open(item.Name, item.Windows.Select(w => (w.Hwnd, w.Title)).ToList(), RectOf(button), _dark);
+            }
+        }
+
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) => _menuOpen = true;
+        menu.Closed += (_, _) => _menuOpen = false;
+        var open = new MenuFlyoutItem { Text = running ? L.T("Новое окно") : L.T("Открыть") };
+        open.Click += (_, _) => Launcher.OpenLaunchString(item.Launch);
+        menu.Items.Add(open);
+        var pin = new MenuFlyoutItem { Text = item.Pinned ? L.T("Открепить от дока") : L.T("Закрепить в доке") };
+        pin.Click += (_, _) => TogglePin(item);
+        menu.Items.Add(pin);
+        if (running)
+        {
+            var close = new MenuFlyoutItem { Text = item.Windows.Count > 1 ? L.T("Закрыть все окна") : L.T("Закрыть окно") };
+            close.Click += (_, _) => { foreach (WinInfo w in item.Windows) PostMessage(w.Hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); };
+            menu.Items.Add(close);
+            // Для зависших программ: процесс завершается без вопросов, как «Снять задачу» в диспетчере задач.
+            var kill = new MenuFlyoutItem { Text = L.T("Завершить принудительно") };
+            kill.Click += (_, _) => ForceQuit(item);
+            menu.Items.Add(kill);
+        }
+        button.ContextFlyout = menu;
+
+        var cell = new Grid { Width = 48, Height = 48 };
+        cell.Children.Add(button);
+        if (running)
+        {
+            cell.Children.Add(new Ellipse
+            {
+                Width = isActive ? 12 : 4,
+                Height = 4,
+                Fill = Ui.Ink(_dark),
+                Opacity = 0.85,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, -6),
+                IsHitTestVisible = false,
+            });
+        }
+        return cell;
+    }
+
+    private static void ForceQuit(DockItem item)
+    {
+        foreach (uint pid in item.Windows.Select(w => { GetWindowThreadProcessId(w.Hwnd, out uint p); return p; }).Distinct().ToList())
+        {
+            try
+            {
+                using Process process = Process.GetProcessById((int)pid);
+                if (process.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Проводник — ещё и рабочий стол с панелью задач: сам процесс не трогаем, закрываем только его окна.
+                    foreach (WinInfo w in item.Windows) PostMessage(w.Hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    Log.Write("Док: окнам Проводника отправлена команда закрытия");
+                    continue;
+                }
+                Log.Write("Док: принудительно завершён процесс " + process.ProcessName);
+                process.Kill();
+            }
+            catch (Exception ex) { Log.Write("Док, завершение: " + ex.Message); }
+        }
+    }
+
+    /// <summary>Нажатие на значок: запустить, показать окно, перейти к следующему окну или свернуть.</summary>
+    private void Activate(DockItem item)
+    {
+        if (item.Windows.Count == 0) { Launcher.OpenLaunchString(item.Launch); return; }
+        int index = item.Windows.FindIndex(w => w.Hwnd == Foreground.Hwnd);
+        if (index >= 0 && item.Windows.Count == 1 && !IsIconic(item.Windows[0].Hwnd)) ShowWindow(item.Windows[0].Hwnd, SW_MINIMIZE);
+        else WindowTracker.Activate(item.Windows[(index + 1) % item.Windows.Count].Hwnd);
+    }
+
+    public void ReloadPins() => RefreshApps(force: true);
+
+    private void TogglePin(DockItem item)
+    {
+        Settings s = App.Settings;
+        if (item.Pinned) s.Pinned.RemoveAll(p => p.Key == item.Key);
+        else s.Pinned.Add(new PinnedApp { Key = item.Key, Name = item.Name, Launch = item.Launch, Icon = item.Icon });
+        s.Save();
+        RefreshApps(force: true);
+    }
+
+    // ---------- кнопки ----------
+
+    private void Start_Click(object sender, RoutedEventArgs e) => OpenStart();
+
+    // Правая кнопка на «Пуске»: системные инструменты.
+    private void Start_RightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        App.SystemMenu.Toggle(RectOf(StartButton), _dark);
+    }
+
+    private void Apps_Click(object sender, RoutedEventArgs e) => App.Launchpad.Toggle();
+
+    private void Downloads_Click(object sender, RoutedEventArgs e)
+    {
+        App.StackPopup.HidePopup();
+        Launcher.OpenFolder(Launcher.DownloadsFolder);
+    }
+
+    private void Bin_Click(object sender, RoutedEventArgs e) => Launcher.Open("explorer.exe", "shell:RecycleBinFolder");
+}

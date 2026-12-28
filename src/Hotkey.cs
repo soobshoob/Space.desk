@@ -1,0 +1,440 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
+using static GlassShell.Native;
+
+namespace GlassShell;
+
+/// <summary>
+/// Глобальные клавиши: Alt + Пробел — быстрый поиск, одиночное нажатие Win — «Пуск» оболочки.
+/// Перехват клавиатуры живёт в отдельном потоке: если поток интерфейса занят, Windows не отключает перехват.
+/// </summary>
+internal static class Hotkey
+{
+    private const uint VK_SPACE = 0x20;
+    private static SubclassProc? _proc; // держим ссылки, чтобы делегаты не собрал сборщик мусора
+    private static HookProc? _hookProc;
+    private static IntPtr _hook;
+    private static IntPtr _hwnd;
+    private static bool _swallowUp, _registered, _winDown, _winAlone;
+    private static byte _winKey = 0x5B;
+    private static long _lastKey;
+
+    /// <summary>Когда последний раз нажимали или отпускали настоящую клавишу (Environment.TickCount64).</summary>
+    public static long LastKeyTick => _lastKey;
+    private static uint _hookThread;
+    private static Microsoft.UI.Dispatching.DispatcherQueue? _queue;
+    public static string Description { get; private set; } = L.T("клавиша не назначена");
+    public static event Action? Pressed;
+    public static event Action? WinPressed;
+    public static event Action<int>? SwitchStep;
+    public static event Action<int>? LockKey;
+    public static event Action? SwitchCommit, SwitchCancel;
+    private static bool _switching;
+
+    /// <summary>Если сочетание Alt+Пробел освободилось (другая программа закрыта), занимаем его обычным способом.</summary>
+    public static void TryRegister()
+    {
+        if (_registered || _hwnd == IntPtr.Zero) return;
+        if (!RegisterHotKey(_hwnd, 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE)) return;
+        _registered = true;
+        Description = L.T("Alt + Пробел");
+        Log.Write("Клавиши: Alt+Пробел теперь зарегистрирован обычным способом");
+    }
+
+    public static void Register(IntPtr hwnd)
+    {
+        _hwnd = hwnd;
+        _queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        _proc = WndProc;
+        SetWindowSubclass(hwnd, _proc, new UIntPtr(1), UIntPtr.Zero);
+        EverythingClient.Attach(hwnd);
+        Touchpad.Register(hwnd);
+        _registered = RegisterHotKey(hwnd, 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE);
+        int error = _registered ? 0 : Marshal.GetLastWin32Error();
+
+        var ready = new System.Threading.ManualResetEventSlim();
+        var thread = new System.Threading.Thread(() =>
+        {
+            _hookThread = GetCurrentThreadId();
+            _hookProc = HookCallback;
+            _hook = SetWindowsHookEx(13 /* WH_KEYBOARD_LL */, _hookProc, GetModuleHandle(null), 0);
+            ready.Set();
+            // Раз в несколько секунд перехват ставится заново. Так он остаётся первым в очереди (иначе другая программа,
+            // например PowerToys, получает клавиши раньше и забирает Alt+Пробел) и восстанавливается, если Windows его сняла.
+            SetTimer(IntPtr.Zero, UIntPtr.Zero, 4000, IntPtr.Zero);
+            while (GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                if (msg.message == 0x0113 /* WM_TIMER */ && msg.hwnd == IntPtr.Zero)
+                {
+                    long idle = Environment.TickCount64 - _lastKey;
+                    if (!_winDown && !_swallowUp && !_switching && idle > 400)
+                    {
+                        IntPtr fresh = SetWindowsHookEx(13, _hookProc, GetModuleHandle(null), 0);
+                        if (fresh != IntPtr.Zero) { IntPtr old = _hook; _hook = fresh; if (old != IntPtr.Zero) UnhookWindowsHookEx(old); }
+                    }
+                    continue;
+                }
+                TranslateMessage(ref msg);
+                DispatchMessage(ref msg);
+            }
+            if (_hook != IntPtr.Zero) { UnhookWindowsHookEx(_hook); _hook = IntPtr.Zero; }
+            if (_mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(_mouseHook); _mouseHook = IntPtr.Zero; }
+        }) { IsBackground = true, Name = "Space.desk keys", Priority = System.Threading.ThreadPriority.AboveNormal };
+        thread.Start();
+        ready.Wait(2000);
+
+        Description = _registered ? L.T("Alt + Пробел")
+            : _hook != IntPtr.Zero ? L.T("Alt + Пробел (сочетание занято другой программой, оболочка перехватывает его первой)")
+            : L.T("клавишу назначить не удалось");
+        Log.Write($"Клавиши: Alt+Пробел зарегистрирован: {_registered} (код {error}); перехват в отдельном потоке: {(_hook != IntPtr.Zero ? "включён" : "ошибка")}");
+    }
+
+    public static void Unregister()
+    {
+        if (_hwnd != IntPtr.Zero) UnregisterHotKey(_hwnd, 1);
+        if (_hookThread != 0) PostThreadMessage(_hookThread, 0x0012 /* WM_QUIT */, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private static IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
+    {
+        if (msg == 0x004A /* WM_COPYDATA */ && lParam != IntPtr.Zero && EverythingClient.OnCopyData(lParam)) return new IntPtr(1);
+        if (msg == 0x00FF /* WM_INPUT */) Touchpad.OnInput(lParam);
+        if (msg == WM_HOTKEY && wParam.ToInt64() == 1)
+        {
+            try { Pressed?.Invoke(); } catch (Exception ex) { Log.Write("Быстрый поиск: " + ex.Message); }
+            return IntPtr.Zero;
+        }
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    private static bool Down(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
+
+    private static void Raise(Action? handler, string what) => _queue?.TryEnqueue(() =>
+    {
+        try { handler?.Invoke(); } catch (Exception ex) { Log.Write(what + ": " + ex); }
+    });
+
+    // ---------- жест тачпада на рабочем столе ----------
+
+    private static HookProc? _mouseProc;
+    private static IntPtr _mouseHook;
+    private static int _swipe;
+    private static long _swipeTick, _swipeFired;
+    private static bool _wheelSeen;
+    private static long _swipeNoted;
+    /// <summary>Двумя пальцами вверх по рабочему столу (вызывается не из потока интерфейса).</summary>
+    public static event Action? DesktopSwipeUp;
+
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    private static IntPtr MouseCallback(int code, IntPtr wParam, IntPtr lParam)
+    {
+        // Только прокрутка; всё остальное проходит мимо без задержки.
+        if (code >= 0 && wParam.ToInt64() == 0x020A)
+        {
+            int delta = (short)(Marshal.ReadInt32(lParam, 8) >> 16);
+            if (!_wheelSeen) { _wheelSeen = true; int first = delta; System.Threading.Tasks.Task.Run(() => Log.Write($"Жест: перехват видит прокрутку, первый шаг {first}")); }
+            {
+                long now = Environment.TickCount64;
+                if (now - _swipeTick > 300) _swipe = 0;
+                _swipeTick = now;
+                _swipe += delta;
+                if (_swipe <= -240)
+                {
+                    _swipe = 0;
+                    if (now - _swipeFired > 900)
+                    {
+                        var point = new POINT { X = Marshal.ReadInt32(lParam, 0), Y = Marshal.ReadInt32(lParam, 4) };
+                        IntPtr root = GetAncestor(WindowFromPoint(point), 2 /* GA_ROOT */);
+                        var name = new System.Text.StringBuilder(64);
+                        GetClassName(root, name, name.Capacity);
+                        string cls = name.ToString();
+                        bool desktop = cls == "Progman" || cls == "WorkerW";
+                        bool note = desktop || now - _swipeNoted > 20000;
+                        if (note) _swipeNoted = now;
+                        if (note) System.Threading.Tasks.Task.Run(() => Log.Write($"Жест: прокрутка вниз над окном «{cls}», шаг {delta} — {(desktop ? "открываю все программы" : "не рабочий стол")}"));
+                        if (desktop) { _swipeFired = now; DesktopSwipeUp?.Invoke(); }
+                    }
+                }
+            }
+        }
+        return CallNextHookEx(_mouseHook, code, wParam, lParam);
+    }
+
+    private static IntPtr HookCallback(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code >= 0)
+        {
+            var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+            long message = wParam.ToInt64();
+            bool down = message == 0x100 || message == 0x104, up = message == 0x101 || message == 0x105;
+            bool injected = (info.flags & 0x10) != 0;
+            long now = Environment.TickCount64;
+            if (!injected)
+            {
+                // Отпускание клавиши могло пройти мимо (блокировка экрана, окно с повышенными правами): тогда состояние
+                // «клавиша нажата» зависло бы навсегда. При удержании повторы идут чаще, так что долгая пауза — это новое нажатие.
+                if (now - _lastKey > 1500)
+                {
+                    _winDown = false; _swallowUp = false;
+                    if (_switching) { _switching = false; Raise(SwitchCancel, "Alt+Tab"); }
+                }
+                _lastKey = now;
+            }
+
+            // Caps / Num / Scroll Lock: сообщаем, чтобы показать островок с новым состоянием (к отпусканию клавиши оно уже сменилось).
+            if (!injected && up && (info.vkCode == 0x14 || info.vkCode == 0x90 || info.vkCode == 0x91))
+            {
+                int key = (int)info.vkCode;
+                _queue?.TryEnqueue(() => { try { LockKey?.Invoke(key); } catch { } });
+            }
+
+            // Alt+Tab: свой переключатель окон. Пока удерживается Alt, Tab и стрелки выбирают окно, отпускание Alt открывает его.
+            if (!injected && App.Settings.OwnAltTab)
+            {
+                bool altHeld = (info.flags & 0x20) != 0;
+                if (info.vkCode == 0x09 && altHeld && !Down(0x11) && !Down(0x5B) && !Down(0x5C))
+                {
+                    if (down)
+                    {
+                        if (!_switching)
+                        {
+                            _switching = true;
+                            keybd_event(0xFF, 0, 0, UIntPtr.Zero); // чтобы отпускание Alt не открыло меню программы
+                            keybd_event(0xFF, 0, 2, UIntPtr.Zero);
+                        }
+                        int step = Down(0x10) ? -1 : 1;
+                        _queue?.TryEnqueue(() => { try { SwitchStep?.Invoke(step); } catch (Exception ex) { Log.Write("Alt+Tab: " + ex.Message); } });
+                    }
+                    return new IntPtr(1);
+                }
+                if (_switching)
+                {
+                    if ((info.vkCode == 0x12 || info.vkCode == 0xA4 || info.vkCode == 0xA5) && up) { _switching = false; Raise(SwitchCommit, "Alt+Tab"); }
+                    else if (info.vkCode == 0x1B) { if (down) { _switching = false; Raise(SwitchCancel, "Alt+Tab"); } return new IntPtr(1); }
+                    else if (info.vkCode == 0x25 || info.vkCode == 0x27 || info.vkCode == 0x26 || info.vkCode == 0x28)
+                    {
+                        int step = info.vkCode == 0x25 || info.vkCode == 0x26 ? -1 : 1;
+                        if (down) _queue?.TryEnqueue(() => { try { SwitchStep?.Invoke(step); } catch { } });
+                        return new IntPtr(1);
+                    }
+                }
+            }
+
+            // Одиночное нажатие Win открывает «Пуск» оболочки. Само нажатие Win до Windows не доходит;
+            // если следом нажата другая клавиша, оболочка сама отправляет Win и эту клавишу — сочетания работают как обычно.
+            if (!injected && App.Settings.WinKeyStart)
+            {
+                bool win = info.vkCode == 0x5B || info.vkCode == 0x5C;
+                if (win && down)
+                {
+                    if (!_winDown) { _winDown = true; _winAlone = true; _winKey = (byte)info.vkCode; }
+                    if (_winAlone) return new IntPtr(1);
+                }
+                else if (win && up && _winDown)
+                {
+                    _winDown = false;
+                    if (_winAlone) { System.Threading.Tasks.Task.Run(() => Log.Write("Клавиши: Win пойман перехватом")); Raise(WinPressed, "Клавиша Win"); return new IntPtr(1); }
+                }
+                else if (!win && down && _winDown && _winAlone)
+                {
+                    _winAlone = false;
+                    uint extended = (info.flags & 0x01) != 0 ? 1u : 0u;
+                    keybd_event(_winKey, 0, 1, UIntPtr.Zero);
+                    keybd_event((byte)info.vkCode, (byte)info.scanCode, extended, UIntPtr.Zero);
+                    return new IntPtr(1);
+                }
+            }
+
+            if (info.vkCode == VK_SPACE && !_registered)
+            {
+                bool alt = (info.flags & 0x20) != 0; // LLKHF_ALTDOWN
+                if (down && alt && !Down(0x11) && !Down(0x10) && !Down(0x5B) && !Down(0x5C))
+                {
+                    if (!_swallowUp)
+                    {
+                        _swallowUp = true;
+                        // Пустое нажатие, чтобы отпускание Alt не открыло меню активной программы.
+                        keybd_event(0xFF, 0, 0, UIntPtr.Zero);
+                        keybd_event(0xFF, 0, 2, UIntPtr.Zero);
+                        System.Threading.Tasks.Task.Run(() => Log.Write("Клавиши: Alt+Пробел пойман перехватом"));
+                        Raise(Pressed, "Быстрый поиск");
+                    }
+                    return new IntPtr(1);
+                }
+                if (up && _swallowUp) { _swallowUp = false; return new IntPtr(1); }
+            }
+        }
+        return CallNextHookEx(_hook, code, wParam, lParam);
+    }
+}
+
+/// <summary>
+/// Средства отладки, работают только при запуске из папки разработки:
+/// команды из файла logs\cmd.txt и снимки собственного интерфейса оболочки (без чужих окон).
+/// </summary>
+internal static class DevTools
+{
+    private static DispatcherTimer? _timer;
+
+    public static void Start()
+    {
+        if (!Log.DevMode) return;
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _timer.Tick += async (_, _) => await PollAsync();
+        _timer.Start();
+    }
+
+    private static async Task PollAsync()
+    {
+        string file = Path.Combine(Log.Folder, "cmd.txt");
+        if (!File.Exists(file)) return;
+        string[] lines;
+        try { lines = File.ReadAllLines(file); File.Delete(file); } catch { return; }
+        foreach (string raw in lines)
+        {
+            string line = raw.Trim();
+            if (line.Length == 0) continue;
+            try { await RunAsync(line); }
+            catch (Exception ex) { Log.Write("Отладка «" + line + "»: " + ex.Message); }
+        }
+    }
+
+    private static async Task RunAsync(string line)
+    {
+        string[] parts = line.Split(' ', 2);
+        string arg = parts.Length > 1 ? parts[1] : "";
+        switch (parts[0])
+        {
+            case "open":
+                App.TopBar?.DebugOpen(arg);
+                await Task.Delay(700);
+                break;
+            case "type":
+                App.DebugType(arg);
+                await Task.Delay(900);
+                break;
+            case "wait":
+                await Task.Delay(int.TryParse(arg, out int ms) ? ms : 500);
+                break;
+            case "snap":
+                await SnapAsync(arg.Length > 0 ? arg : "snap");
+                break;
+            case "shot":
+                await ShotAsync(arg.Length > 0 ? arg : "shot");
+                break;
+            case "close":
+                App.CloseAllPopups();
+                break;
+            case "icondump":
+                _ = ShellIcons.DumpAsync();
+                break;
+            case "tileplan":
+                Log.Write(Tiler.Plan());
+                break;
+            case "state":
+                Log.Write(AiStatus.Diagnostics());
+                Log.Write("Автозапуск: " + Autostart.Enabled + " [" + Autostart.RawValue + "]; недавних ярлыков: " + CountRecent());
+                Log.Write(App.Dock?.DebugState() ?? "дока нет");
+                Log.Write(Tiler.DebugState());
+                Log.Write(TrayHost.DebugState());
+                Log.Write("Обои: " + Wallpaper.Status);
+                try
+                {
+                    Log.Write("Старая папка данных " + Settings.OldFolder + ": " + (Directory.Exists(Settings.OldFolder)
+                        ? string.Join("; ", new DirectoryInfo(Settings.OldFolder).EnumerateFileSystemInfos().Select(f => f.Name + " " + f.LastWriteTime.ToString("dd.MM HH:mm")))
+                        : "нет"));
+                }
+                catch (Exception ex) { Log.Write("Старая папка данных: " + ex.Message); }
+                Log.Write("Состояние: приложений " + Apps.All.Count + ", имён в поиске " + FileIndex.Count + ", агентов ИИ " + AiStatus.Current.Count +
+                          ", закреплено " + App.Settings.Pinned.Count + ", окон " + WindowTracker.Snapshot().Count + "; " + string.Join(", ", WindowTracker.Snapshot().Select(w => Path.GetFileName(w.ExePath)).Distinct().Take(12)));
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Снимок того, как окна оболочки выглядят на экране вместе со стеклом.
+    /// Берутся только прямоугольники собственных окон оболочки.
+    /// </summary>
+    private static async Task ShotAsync(string name)
+    {
+        foreach (var (title, window) in App.AllWindows())
+        {
+            if (!window.Visible) continue;
+            IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+            if (!GetWindowRect(hwnd, out RECT r) || r.Width <= 0 || r.Height <= 0) continue;
+            int w = r.Width, h = r.Height;
+            IntPtr screen = GetDC(IntPtr.Zero);
+            IntPtr mem = CreateCompatibleDC(screen);
+            IntPtr bmp = CreateCompatibleBitmap(screen, w, h);
+            IntPtr old = SelectObject(mem, bmp);
+            byte[] bits = new byte[w * h * 4];
+            try
+            {
+                StretchBlt(mem, 0, 0, w, h, screen, r.Left, r.Top, w, h, 0x00CC0020);
+                SelectObject(mem, old);
+                var header = new BITMAPINFOHEADER { biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(), biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
+                GetDIBits(screen, bmp, 0, (uint)h, bits, ref header, 0);
+            }
+            finally
+            {
+                DeleteObject(bmp);
+                DeleteDC(mem);
+                ReleaseDC(IntPtr.Zero, screen);
+            }
+            for (int i = 3; i < bits.Length; i += 4) bits[i] = 255;
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            BitmapEncoder encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)w, (uint)h, 96, 96, bits);
+            await encoder.FlushAsync();
+            var bytes = new byte[stream.Size];
+            using (var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0)))
+            {
+                await reader.LoadAsync((uint)stream.Size);
+                reader.ReadBytes(bytes);
+            }
+            File.WriteAllBytes(Path.Combine(Log.Folder, name + "-" + title + ".png"), bytes);
+        }
+        Log.Write("Снимок экрана окон оболочки «" + name + "» сохранён");
+    }
+
+    private static int CountRecent()
+    {
+        try { return Directory.GetFiles(Environment.GetFolderPath(Environment.SpecialFolder.Recent), "*.lnk").Length; }
+        catch { return -1; }
+    }
+
+    /// <summary>Сохраняет картинки всех видимых окон оболочки (только их собственное содержимое).</summary>
+    private static async Task SnapAsync(string name)
+    {
+        foreach (var (title, window) in App.AllWindows())
+        {
+            if (window.Content is not FrameworkElement root || root.XamlRoot == null || !window.Visible) continue;
+            if (root.ActualWidth < 1 || root.ActualHeight < 1) continue;
+            var bitmap = new RenderTargetBitmap();
+            await bitmap.RenderAsync(root);
+            var pixels = await bitmap.GetPixelsAsync();
+            string path = Path.Combine(Log.Folder, name + "-" + title + ".png");
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            BitmapEncoder encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96,
+                System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(pixels));
+            await encoder.FlushAsync();
+            var bytes = new byte[stream.Size];
+            using (var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0)))
+            {
+                await reader.LoadAsync((uint)stream.Size);
+                reader.ReadBytes(bytes);
+            }
+            File.WriteAllBytes(path, bytes);
+        }
+        Log.Write("Снимок «" + name + "» сохранён");
+    }
+}
