@@ -52,7 +52,7 @@ internal static class ShellIcons
     /// Приводит значок к нужному размеру. В малых размерах Windows отдаёт часть значков обрезанными, поэтому берём
     /// крупный (256) и уменьшаем сами; если сам рисунок занимает лишь середину кадра, сначала вырезаем его.
     /// </summary>
-    private static (byte[]?, int, int) Fit((byte[]? pixels, int w, int h) source, int target)
+    internal static (byte[]?, int, int) Fit((byte[]? pixels, int w, int h) source, int target)
     {
         var (src, w, h) = source;
         if (src == null || w <= 0 || h <= 0) return (null, 0, 0);
@@ -103,7 +103,7 @@ internal static class ShellIcons
         return (result, target, target);
     }
 
-    private static (byte[]?, int, int) Pixels(string parsingName, int size)
+    internal static (byte[]?, int, int) Pixels(string parsingName, int size)
     {
         Guid iid = typeof(IShellItem).GUID;
         if (SHCreateItemFromParsingName(parsingName, IntPtr.Zero, ref iid, out IShellItem item) != 0 || item == null) return (null, 0, 0);
@@ -256,6 +256,42 @@ internal static class Apps
     public static AppEntry? ById(string id) => _all.FirstOrDefault(a => string.Equals(a.Id, id, StringComparison.OrdinalIgnoreCase));
 
     public static void Launch(AppEntry app) => Launcher.Open("explorer.exe", app.Parsing);
+
+    /// <summary>
+    /// Где программа лежит на диске: файл, на который указывает её ярлык, либо папка установки (для программ из Магазина).
+    /// Вызывать из потока интерфейса. Если узнать не удалось — null.
+    /// </summary>
+    public static string? LocationOf(AppEntry app)
+    {
+        try
+        {
+            Type? type = Type.GetTypeFromProgID("Shell.Application");
+            if (type != null)
+            {
+                const System.Reflection.BindingFlags Call = System.Reflection.BindingFlags.InvokeMethod;
+                object? shell = Activator.CreateInstance(type);
+                object? folder = type.InvokeMember("NameSpace", Call, null, shell, new object[] { "shell:AppsFolder" });
+                object? item = folder?.GetType().InvokeMember("ParseName", Call, null, folder, new object[] { app.Id });
+                string? target = item?.GetType().InvokeMember("ExtendedProperty", Call, null, item, new object[] { "System.Link.TargetParsingPath" }) as string;
+                if (!string.IsNullOrEmpty(target) && (File.Exists(target) || Directory.Exists(target))) return target;
+            }
+        }
+        catch (Exception ex) { Log.Write("Расположение программы " + app.Name + ": " + ex.Message); }
+        try
+        {
+            // Программа из Магазина: идентификатор вида «Семейство!Приложение».
+            int bang = app.Id.IndexOf('!');
+            if (bang > 0)
+            {
+                var manager = new Windows.Management.Deployment.PackageManager();
+                foreach (var package in manager.FindPackagesForUser("", app.Id.Substring(0, bang)))
+                    return package.InstalledLocation.Path;
+            }
+        }
+        catch (Exception ex) { Log.Write("Расположение программы " + app.Name + ": " + ex.Message); }
+        Log.Write("Расположение программы " + app.Name + " узнать не удалось [" + app.Id + "]");
+        return null;
+    }
 }
 
 internal static class Launcher
@@ -324,6 +360,43 @@ internal static class Launcher
     public static void OpenFolder(string folder) => Open(FileManager, "\"" + folder + "\"");
 
     public static void OpenFileManager() => Open(FileManager);
+
+    /// <summary>Запуск с повышением прав: Windows покажет свой запрос подтверждения.</summary>
+    public static void OpenAsAdmin(string target)
+    {
+        try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, Verb = "runas" }); }
+        catch (Exception ex) { Log.Write("Запуск от имени администратора " + target + ": " + ex.Message); }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHELLEXECUTEINFO
+    {
+        public int cbSize; public uint fMask; public IntPtr hwnd;
+        public string lpVerb; public string lpFile; public string? lpParameters; public string? lpDirectory;
+        public int nShow; public IntPtr hInstApp; public IntPtr lpIDList; public string? lpClass;
+        public IntPtr hkeyClass; public uint dwHotKey; public IntPtr hIcon; public IntPtr hProcess;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO info);
+
+    /// <summary>Системное окно «Свойства» файла или папки.</summary>
+    public static void Properties(string path)
+    {
+        var info = new SHELLEXECUTEINFO { lpVerb = "properties", lpFile = path, nShow = 1, fMask = 0x0000000C /* SEE_MASK_INVOKEIDLIST */ };
+        info.cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>();
+        if (!ShellExecuteEx(ref info)) Log.Write("Свойства " + path + ": код " + Marshal.GetLastWin32Error());
+    }
+
+    public static void CopyText(string text)
+    {
+        try
+        {
+            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+        }
+        catch (Exception ex) { Log.Write("Буфер обмена: " + ex.Message); }
+    }
 
     /// <summary>Корзина — в выбранном файловом менеджере: ему передаётся системный адрес корзины.</summary>
     public static void OpenRecycleBin()
@@ -539,6 +612,27 @@ internal static class FileIndex
         }
     }
 
+    /// <summary>Все файлы списка с данным расширением; диск, части пути и слова имени сужают выбор.</summary>
+    public static List<string> ByExtension(string ext, string drive, List<string> folders, List<string> words)
+    {
+        Snapshot snap = _data;
+        var list = new List<string>();
+        string suffix = "." + ext;
+        for (int i = 0; i < snap.Names.Count; i++)
+        {
+            if (snap.IsDir[i]) continue;
+            string name = snap.Names[i];
+            if (!name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (words.Any(w => name.IndexOf(w, StringComparison.OrdinalIgnoreCase) < 0)) continue;
+            string dir = snap.Dirs[snap.DirOf[i]];
+            if (drive.Length > 0 && !dir.StartsWith(drive + ":", StringComparison.OrdinalIgnoreCase)) continue;
+            if (folders.Any(f => (dir + "\\").IndexOf("\\" + f, StringComparison.OrdinalIgnoreCase) < 0)) continue;
+            list.Add(Path.Combine(dir, name));
+        }
+        list.Sort(StringComparer.OrdinalIgnoreCase);
+        return list;
+    }
+
     public static List<(string path, bool isDir, int score)> Search(string[] tokens, int max, CancellationToken cancel)
     {
         Snapshot snap = _data;
@@ -575,6 +669,10 @@ internal sealed class SearchResult
     public Action Open = () => { };
     public Action? Reveal;
     public Action? OpenWith;
+    /// <summary>Действия по правой кнопке: значок, подпись, действие.</summary>
+    public List<(string glyph, string title, Action run)>? Menu;
+    /// <summary>Файл, который можно показать в предпросмотре (у папок и программ пусто).</summary>
+    public string? PreviewPath;
     /// <summary>Не действие, а подсказка: по Enter этот текст подставляется в строку поиска.</summary>
     public string? Fill;
 }
@@ -595,7 +693,30 @@ internal static class SearchService
             Open = () => { if (isDir) Launcher.OpenFolder(path); else Launcher.Open(path); },
             Reveal = () => Launcher.Reveal(path),
             OpenWith = isDir ? null : () => Launcher.Open("rundll32.exe", "shell32.dll,OpenAs_RunDLL " + path),
+            Menu = FileMenu(path, isDir, ext),
+            PreviewPath = isDir ? null : path,
         };
+    }
+
+    /// <summary>Действия по правой кнопке для найденного файла или папки.</summary>
+    private static List<(string glyph, string title, Action run)> FileMenu(string path, bool isDir, string ext)
+    {
+        var menu = new List<(string, string, Action)>
+        {
+            ("\uE8E5", L.T("Открыть"), () => { if (isDir) Launcher.OpenFolder(path); else Launcher.Open(path); }),
+        };
+        if (!isDir && ext is ".exe" or ".lnk" or ".bat" or ".cmd" or ".msi" or ".ps1" or ".msc" or ".com")
+            menu.Add(("\uE7EF", L.T("Запуск от имени администратора"), () => Launcher.OpenAsAdmin(path)));
+        if (!isDir) menu.Add(("\uE7AC", L.T("Открыть с помощью…"), () => Launcher.Open("rundll32.exe", "shell32.dll,OpenAs_RunDLL " + path)));
+        menu.Add(("\uE838", L.T("Открыть расположение"), () => Launcher.Reveal(path)));
+        // Корень диска — отдельным пунктом, только когда это не та же папка, что и расположение.
+        string folder = Path.GetDirectoryName(path) ?? "";
+        string root = Path.GetPathRoot(path) ?? "";
+        if (root.Length > 0 && !string.Equals(root.TrimEnd('\\'), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            menu.Add(("\uEDA2", L.T("Открыть корневую папку") + " (" + root + ")", () => Launcher.OpenFolder(root)));
+        menu.Add(("\uE8C8", L.T("Копировать путь"), () => Launcher.CopyText(path)));
+        menu.Add(("\uE946", L.T("Свойства"), () => Launcher.Properties(path)));
+        return menu;
     }
 
     /// <summary>Файлы и папки: через Everything, если она запущена, иначе по собственному списку имён.</summary>
@@ -620,6 +741,85 @@ internal static class SearchService
         }
         foreach (var (path, isDir, _) in FileIndex.Search(tokens, max, cancel)) list.Add(FileResult(path, isDir));
         return list;
+    }
+
+    // ---------- поиск по расширению: «.pdf», «.pdf счёт», «d programs .pdf», «d.programs.pdf» ----------
+
+    private sealed class ExtQuery
+    {
+        public string Ext = "";
+        public string Drive = "";                       // буква диска или пусто
+        public List<string> Folders = new();            // части пути
+        public List<string> Words = new();              // слова из имени файла
+    }
+
+    private static bool IsExt(string token) =>
+        token.Length is >= 2 and <= 9 && token[0] == '.' && token.Skip(1).All(char.IsLetterOrDigit) && token.Skip(1).Any(char.IsLetter);
+
+    private static ExtQuery? ParseExt(string text)
+    {
+        string[] tokens = text.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0) return null;
+        var query = new ExtQuery();
+
+        // Слитная запись: d.programs.pdf — диск, папки, расширение через точки.
+        string head = tokens[0];
+        string[] parts = head.Split('.');
+        if (!head.StartsWith('.') && parts.Length >= 3 && parts[0].TrimEnd(':').Length == 1 && char.IsLetter(parts[0][0]) && IsExt("." + parts[^1]) && parts.All(p => p.Length > 0))
+        {
+            query.Drive = parts[0].Substring(0, 1);
+            query.Folders.AddRange(parts.Skip(1).Take(parts.Length - 2));
+            query.Ext = parts[^1];
+            query.Words.AddRange(tokens.Skip(1));
+            return query;
+        }
+
+        int at = Array.FindIndex(tokens, IsExt);
+        if (at < 0) return null;
+        query.Ext = tokens[at].Substring(1);
+        // До расширения — где искать (диск и папки), после — слова из имени.
+        foreach (string token in tokens.Take(at))
+        {
+            string t = token.Trim('\\', '/');
+            if (query.Drive.Length == 0 && t.TrimEnd(':').Length == 1 && char.IsLetter(t[0])) { query.Drive = t.Substring(0, 1); continue; }
+            if (t.Length >= 2 && t[1] == ':' && char.IsLetter(t[0]))
+            {
+                query.Drive = t.Substring(0, 1);
+                t = t.Substring(2).Trim('\\', '/');
+            }
+            query.Folders.AddRange(t.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries));
+        }
+        query.Words.AddRange(tokens.Skip(at + 1));
+        return query;
+    }
+
+    /// <summary>
+    /// Страница результатов поиска по расширению. null — запрос не про расширение.
+    /// total — сколько таких файлов всего.
+    /// </summary>
+    public static (List<SearchResult> items, int total)? ExtPage(string text, int offset, int count)
+    {
+        ExtQuery? query = ParseExt(text);
+        if (query == null) return null;
+        var items = new List<SearchResult>();
+
+        var request = new StringBuilder("file: ext:" + query.Ext);
+        if (query.Drive.Length > 0 && query.Folders.Count > 0) request.Append(" \"" + query.Drive + ":\\" + query.Folders[0] + "\"");
+        else if (query.Drive.Length > 0) request.Append(" \"" + query.Drive + ":\\\"");
+        foreach (string folder in query.Folders.Skip(query.Drive.Length > 0 ? 1 : 0)) request.Append(" \"\\" + folder + "\"");
+        foreach (string word in query.Words) request.Append(" \"" + word.Replace("\"", "") + "\"");
+        request.Append(" !\"$Recycle.Bin\"");
+
+        List<(string path, bool isDir)>? found = EverythingClient.Query(request.ToString(), count, offset);
+        if (found != null)
+        {
+            foreach (var (path, isDir) in found) if (!isDir) items.Add(FileResult(path, false));
+            return (items, Math.Max(EverythingClient.LastTotal, offset + items.Count));
+        }
+        // Everything не запущен: по собственному списку оболочки (он короче — только обычные папки пользователя).
+        var all = FileIndex.ByExtension(query.Ext, query.Drive, query.Folders, query.Words);
+        foreach (string path in all.Skip(offset).Take(count)) items.Add(FileResult(path, false));
+        return (items, all.Count);
     }
 
     public static List<SearchResult> Query(string text, int max, CancellationToken cancel)
@@ -664,7 +864,18 @@ internal static class SearchService
             .ThenBy(a => a.Name.Length)
             .Take(Math.Min(4, max));
         foreach (AppEntry app in apps)
-            results.Add(new SearchResult { Name = app.Name, Detail = L.T("Программа"), IconSource = app.Parsing, Open = () => Apps.Launch(app) });
+            results.Add(new SearchResult
+            {
+                Name = app.Name, Detail = L.T("Программа"), IconSource = app.Parsing, Open = () => Apps.Launch(app),
+                Menu = new List<(string, string, Action)>
+                {
+                    ("\uE8E5", L.T("Открыть"), () => Apps.Launch(app)),
+                    ("\uE7EF", L.T("Запуск от имени администратора"), () => Launcher.OpenAsAdmin(app.Parsing)),
+                    ("\uE838", L.T("Открыть расположение"), () => { string? place = Apps.LocationOf(app); if (place != null) Launcher.Reveal(place); }),
+                    ("\uE8C8", L.T("Копировать путь"), () => { string? place = Apps.LocationOf(app); if (place != null) Launcher.CopyText(place); }),
+                    ("\uE946", L.T("Свойства"), () => { string? place = Apps.LocationOf(app); if (place != null) Launcher.Properties(place); }),
+                },
+            });
 
         if (cancel.IsCancellationRequested) return results;
         List<SearchResult> tail = SearchPlugins.After(text);

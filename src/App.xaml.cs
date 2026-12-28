@@ -119,6 +119,8 @@ public partial class App : Application
         if (Settings.OwnTray) TrayHost.Start();
         Osd.Start();
         Notes.Load();
+        WindowIcons.Changed += () => { Dock?.RefreshIcons(); foreach (DockWindow dock in ExtraDocks) dock.RefreshIcons(); };
+        WindowIcons.Start();
 
         // Обои по времени суток: проверяем раз в минуту
         // Окна оболочки нельзя сворачивать: если их свернула другая программа («свернуть все окна»,

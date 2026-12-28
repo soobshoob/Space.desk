@@ -300,7 +300,7 @@ internal sealed class SettingsPopup : GlassPopup
         head.Children.Add(version);
         panel.Children.Add(head);
 
-        FrameworkElement tabs = Ui.Seg(new[] { (L.T("Вид"), 0), (L.T("Полоса"), 1), (L.T("Окна"), 2), (L.T("Заставка"), 4), (L.T("Система"), 3) }, _tab, dark, v => { _tab = v; Build(); }, stretch: true, height: 32);
+        FrameworkElement tabs = Ui.Seg(new[] { (L.T("Вид"), 0), (L.T("Полоса"), 1), (L.T("Окна"), 2), (L.T("Заставка"), 4), (L.T("Система"), 3), (L.T("Справка"), 5) }, _tab, dark, v => { _tab = v; Build(); }, stretch: true, height: 32);
         panel.Children.Add(tabs);
 
         if (_tab == 0)
@@ -412,6 +412,68 @@ internal sealed class SettingsPopup : GlassPopup
                     s.Tiling, dark, v => Change(() => { s.Tiling = v; Tiler.ArrangeNow(); }), stretch: true)),
                 Row(L.T("Просвет между окнами"), gapRow)));
         }
+        else if (_tab == 5)
+        {
+            // Справка: коротко обо всех командах и возможностях.
+            var helpList = new StackPanel { Spacing = 10 };
+            (string, (string, string)[])[] helpSections =
+            {
+                (L.T("Быстрый поиск"), new[]
+                {
+                    (L.T("Alt + Пробел"), L.T("открыть поиск: программы, файлы, папки")),
+                    (L.T("f название"), L.T("искать только файлы")),
+                    (L.T(".pdf"), L.T("все файлы с этим расширением; список листается и догружается")),
+                    (L.T(".pdf счёт"), L.T("то же, но в имени есть слово")),
+                    (L.T("d programs .pdf"), L.T("расширение только в папке Programs на диске D (можно слитно: d.programs.pdf)")),
+                    (L.T("2*(3+4)"), L.T("калькулятор; Enter копирует ответ")),
+                    (L.T("g, yt, ai, gpt + запрос"), L.T("поиск в Google, YouTube, вопрос Claude или ChatGPT")),
+                    (L.T("Enter / Ctrl+Enter / Shift+Enter"), L.T("открыть / показать в папке / открыть с помощью")),
+                    (L.T("Правая кнопка"), L.T("действия: расположение, от имени администратора, свойства, путь")),
+                    (L.T("заметка, плитки, не засыпать"), L.T("команды оболочки набираются словами")),
+                }),
+                (L.T("Клавиши и жесты"), new[]
+                {
+                    (L.T("Win"), L.T("«Пуск» оболочки; правая кнопка по «Пуску» — системные инструменты")),
+                    (L.T("Alt + Tab"), L.T("переключатель окон с миниатюрами")),
+                    (L.T("Два пальца вверх по рабочему столу"), L.T("все программы; два пальца вниз — свернуть")),
+                    (L.T("Перетащить окно на другое"), L.T("поменять окна местами при расстановке плитками")),
+                }),
+                (L.T("Док и полоса"), new[]
+                {
+                    (L.T("Правая кнопка по значку"), L.T("закрепить, открепить, закрыть, завершить принудительно")),
+                    (L.T("Наведение на значок"), L.T("миниатюры окон программы")),
+                    (L.T("Центр полосы"), L.T("наведите — раскроется: система, сеть, погода, музыка")),
+                    (L.T("Заметка"), L.T("новая заметка; правая кнопка — показать все заметки поверх окон")),
+                }),
+            };
+            foreach (var (helpTitle, helpLines) in helpSections)
+            {
+                TextBlock helpHead = Ui.Text(helpTitle, 12, true, 0.7);
+                helpHead.Margin = new Thickness(4, 2, 0, -4);
+                helpList.Children.Add(helpHead);
+                var helpRows = new List<UIElement>();
+                foreach (var (helpWhat, helpHow) in helpLines)
+                {
+                    var helpLine = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 7, 0, 7) };
+                    helpLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+                    helpLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    TextBlock helpLeft = Ui.Text(helpWhat, 12.5, true);
+                    helpLeft.TextWrapping = TextWrapping.Wrap;
+                    TextBlock helpRight = Ui.Text(helpHow, 12.5, false, 0.75);
+                    helpRight.TextWrapping = TextWrapping.Wrap;
+                    Grid.SetColumn(helpRight, 1);
+                    helpLine.Children.Add(helpLeft);
+                    helpLine.Children.Add(helpRight);
+                    helpRows.Add(helpLine);
+                }
+                helpList.Children.Add(Group(helpRows.ToArray()));
+            }
+            panel.Children.Add(new ScrollViewer
+            {
+                Content = helpList, MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollMode = ScrollMode.Disabled, Padding = new Thickness(0, 0, 10, 0),
+            });
+        }
         else if (_tab == 4)
         {
             TextBlock folderLabel = Ui.Text(s.SaverFolder.Length == 0 ? L.T("Выбрать…") : System.IO.Path.GetFileName(s.SaverFolder.TrimEnd('\\')), 12.5, false, s.SaverFolder.Length == 0 ? 0.7 : 1);
@@ -454,6 +516,7 @@ internal sealed class SettingsPopup : GlassPopup
             rows.Add(Row(L.T("Клавиша Win открывает «Пуск» оболочки"), Switch(s.WinKeyStart, v => Change(() => s.WinKeyStart = v))));
             rows.Add(Row("Мова / Language", Ui.Seg(new[] { ("Українська", "uk"), ("English", "en") }, s.Language, dark, v => Change(() => { s.Language = v; L.Apply(); }))));
             rows.Add(Row(L.T("Поиск на мониторе с курсором"), Switch(s.SpotlightAtCursor, v => Change(() => s.SpotlightAtCursor = v))));
+            rows.Add(Row(L.T("Предпросмотр файлов в поиске"), Switch(s.SpotlightPreview, v => Change(() => s.SpotlightPreview = v))));
             rows.Add(Row(L.T("Свой переключатель окон Alt+Tab"), Switch(s.OwnAltTab, v => Change(() => s.OwnAltTab = v))));
             rows.Add(Row(L.T("Прятать системный индикатор громкости"), Switch(s.HideSystemOsd, v => Change(() => s.HideSystemOsd = v))));
             rows.Add(Row(L.T("Свой список значков трея"), Switch(s.OwnTray, v => Change(() => { s.OwnTray = v; if (v) TrayHost.Start(); else TrayHost.Stop(); }))));
@@ -554,8 +617,12 @@ internal sealed class SearchBox
     public bool Dark;
     public Action? Updated;
     public Action? Close;
+    /// <summary>Какая строка сейчас в фокусе (выбрана клавишами или под курсором) — для предпросмотра.</summary>
+    public Action<SearchResult?>? Focused;
+    private SearchResult? _hover;
     private CancellationTokenSource? _cancel;
     private Grid? _row;
+    private int _menu = -1; // строка, под которой раскрыто меню действий
 
     public SearchBox(string placeholder)
     {
@@ -571,42 +638,173 @@ internal sealed class SearchBox
         Input.Text = "";
         Items = new();
         Selected = 0;
+        _menu = -1;
+        _hover = null;
+        _pagedText = null;
+        Status = null;
+        _rows.Clear();
         Results.Children.Clear();
     }
+
+    private const int PageSize = 100;
+    private readonly List<Button> _rows = new();
+    private string? _pagedText;   // запрос по расширению, который можно догружать страницами
+    private int _total;
+    private bool _loading;
+    /// <summary>Список прокручивается и может быть длинным (быстрый поиск); иначе показывается только Max строк.</summary>
+    public bool Paged;
+    /// <summary>Строка состояния для длинного списка: сколько найдено и сколько показано.</summary>
+    public string? Status;
 
     private async Task RunAsync()
     {
         _cancel?.Cancel();
         var cancel = _cancel = new CancellationTokenSource();
         string text = Input.Text.Trim();
-        List<SearchResult> found = text.Length == 0 ? new() : await Task.Run(() => SearchService.Query(text, Max, cancel.Token));
+        List<SearchResult> found = new();
+        string? paged = null;
+        int total = 0;
+        if (text.Length > 0)
+        {
+            int count = Paged ? PageSize : Max;
+            var page = await Task.Run(() => SearchService.ExtPage(text, 0, count));
+            if (cancel.IsCancellationRequested) return;
+            if (page != null)
+            {
+                found = page.Value.items;
+                total = page.Value.total;
+                if (Paged) paged = text;
+            }
+            else found = await Task.Run(() => SearchService.Query(text, Max, cancel.Token));
+        }
         if (cancel.IsCancellationRequested) return;
         Items = found;
         Selected = 0;
+        _menu = -1;
+        _pagedText = paged;
+        _total = total;
+        SetStatus();
         Render();
+        Reloaded?.Invoke();
         Updated?.Invoke();
+    }
+
+    /// <summary>Пришли результаты нового запроса (а не догрузка): список нужно показать с начала.</summary>
+    public Action? Reloaded;
+
+    private void SetStatus() =>
+        Status = _pagedText == null ? null : string.Format(L.T("Найдено файлов: {0}    Показано: {1}    Листайте вниз — список догружается"), _total, Items.Count);
+
+    /// <summary>Догрузить следующую страницу длинного списка.</summary>
+    public async void LoadMore()
+    {
+        if (_pagedText == null || _loading || Items.Count >= _total) return;
+        _loading = true;
+        try
+        {
+            string text = _pagedText;
+            int offset = Items.Count;
+            var page = await Task.Run(() => SearchService.ExtPage(text, offset, PageSize));
+            if (page == null || _pagedText != text || offset != Items.Count) return;
+            if (page.Value.items.Count == 0) { _total = Items.Count; SetStatus(); Updated?.Invoke(); return; }
+            Items.AddRange(page.Value.items);
+            _total = Math.Max(page.Value.total, Items.Count);
+            Ui.Dark = Dark;
+            for (int i = offset; i < Items.Count; i++) AddRow(i);
+            SetStatus();
+            Updated?.Invoke();
+        }
+        catch (Exception ex) { Log.Write("Поиск, догрузка: " + ex.Message); }
+        finally { _loading = false; }
     }
 
     private void Render()
     {
         Ui.Dark = Dark;
         Results.Children.Clear();
-        for (int i = 0; i < Items.Count; i++)
+        _rows.Clear();
+        for (int i = 0; i < Items.Count; i++) AddRow(i);
+        _hover = null;
+        Focused?.Invoke(Items.Count > 0 ? Items[Math.Min(Selected, Items.Count - 1)] : null);
+    }
+
+    private void AddRow(int i)
+    {
+        SearchResult item = Items[i];
+        int index = i;
+        Button row = Ui.ResultRow(item, i == Selected, () =>
         {
-            SearchResult item = Items[i];
-            Results.Children.Add(Ui.ResultRow(item, i == Selected, () =>
-            {
-                if (item.Fill != null) { Complete(item.Fill); return; }
-                Close?.Invoke();
-                item.Open();
-            }));
+            if (item.Fill != null) { Complete(item.Fill); return; }
+            Close?.Invoke();
+            item.Open();
+        });
+        // Правая кнопка: действия раскрываются списком прямо под строкой (всплывающее меню закрыло бы саму панель).
+        if (item.Menu != null)
+            row.RightTapped += (_, e) => { e.Handled = true; ToggleMenu(index); };
+        // Движение мыши над строкой показывает её предпросмотр (без перерисовки списка).
+        row.PointerMoved += (_, _) => { if (!ReferenceEquals(_hover, item)) { _hover = item; Focused?.Invoke(item); } };
+        Results.Children.Add(row);
+        _rows.Add(row);
+        if (i == _menu && item.Menu != null) Results.Children.Add(MenuPanel(item));
+    }
+
+    /// <summary>Перенести выделение без перерисовки всего списка (он может быть длинным).</summary>
+    private void Select(int index)
+    {
+        if (Items.Count == 0) return;
+        index = Math.Clamp(index, 0, Items.Count - 1);
+        if (_menu != -1) { _menu = -1; Selected = index; Render(); Updated?.Invoke(); }
+        else
+        {
+            Ui.Dark = Dark;
+            if (Selected < _rows.Count) _rows[Selected].Background = Ui.Clear;
+            Selected = index;
+            if (Selected < _rows.Count) _rows[Selected].Background = Ui.Press;
+            _hover = null;
+            Focused?.Invoke(Items[Selected]);
         }
+        if (Selected < _rows.Count) _rows[Selected].StartBringIntoView();
+        if (Selected >= Items.Count - 12) LoadMore();
+    }
+
+    private void ToggleMenu(int index)
+    {
+        _menu = _menu == index ? -1 : index;
+        Selected = index;
+        Render();
+        Updated?.Invoke();
+    }
+
+    private FrameworkElement MenuPanel(SearchResult item)
+    {
+        var list = new StackPanel { Spacing = 0 };
+        foreach (var (glyph, title, run) in item.Menu!)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            FontIcon icon = Ui.Icon(glyph, 14);
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            line.Children.Add(icon);
+            line.Children.Add(Ui.Text(title, 14));
+            Button button = Ui.Flat(line, () => { Close?.Invoke(); run(); }, 10, 12, 7);
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            button.IsTabStop = false;
+            list.Children.Add(button);
+        }
+        return new Border
+        {
+            Child = list, Background = Ui.Press, CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(4), Margin = new Thickness(40, 0, 0, 4),
+        };
     }
 
     private void OnKey(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Down && Items.Count > 0) { Selected = (Selected + 1) % Items.Count; Render(); e.Handled = true; }
-        else if (e.Key == VirtualKey.Up && Items.Count > 0) { Selected = (Selected + Items.Count - 1) % Items.Count; Render(); e.Handled = true; }
+        if (e.Key == VirtualKey.Down && Items.Count > 0) { Select(Selected + 1 >= Items.Count ? (_pagedText != null ? Selected : 0) : Selected + 1); e.Handled = true; }
+        else if (e.Key == VirtualKey.Up && Items.Count > 0) { Select(Selected == 0 ? (_pagedText != null ? 0 : Items.Count - 1) : Selected - 1); e.Handled = true; }
+        else if (e.Key == VirtualKey.PageDown && Items.Count > 0) { Select(Selected + 8); e.Handled = true; }
+        else if (e.Key == VirtualKey.PageUp && Items.Count > 0) { Select(Selected - 8); e.Handled = true; }
+        else if (e.Key == VirtualKey.Application && Items.Count > 0) { ToggleMenu(Math.Min(Selected, Items.Count - 1)); e.Handled = true; }
         else if (e.Key == VirtualKey.Enter && Items.Count > 0)
         {
             SearchResult item = Items[Math.Min(Selected, Items.Count - 1)];
@@ -654,19 +852,115 @@ internal sealed class SearchBox
 internal sealed class SpotlightPopup : GlassPopup
 {
     private const double Width = 680;
+    private const double WideWidth = 1010;    // ширина панели с предпросмотром
+    private const double PreviewWidth = 400;  // колонка предпросмотра
+    private readonly Grid _body = new();
+    private readonly ScrollViewer _list = new()
+    {
+        MaxHeight = 500, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, IsTabStop = false,
+    };
+    private readonly ColumnDefinition _previewColumn = new() { Width = new GridLength(0) };
+    private readonly Border _previewHost = new() { Width = PreviewWidth - 16, Margin = new Thickness(12, 2, 4, 2), HorizontalAlignment = HorizontalAlignment.Left, MaxHeight = 470, VerticalAlignment = VerticalAlignment.Top };
+    private DispatcherTimer? _grow;
+    private double _width = Width, _growFrom, _growTo;
+    private DateTime _growStart;
+    private bool _previewOn;
+    private string? _previewPath;
+    private int _previewToken;
     private readonly SearchBox _search = new(L.T("Программы, файлы, папки"));
     private readonly StackPanel _panel = new();
     private readonly Border _resultsArea = new() { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(10, 8, 10, 6) };
-    private readonly TextBlock _hint = Ui.Text(L.T("Enter: открыть    Ctrl+Enter: в папке    Shift+Enter: открыть с помощью    f файл    g, ai, yt + запрос    2+2"), 13, false, 0.6);
+    private static string _hintText => L.T("Enter: открыть    Ctrl+Enter: в папке    Shift+Enter: открыть с помощью    f файл    g, ai, yt + запрос    2+2");
+    private readonly TextBlock _hint = Ui.Text(_hintText, 13, false, 0.6);
 
     public SpotlightPopup()
     {
         Radius = 26;
         _search.Close = HidePopup;
         _search.Updated = Refit;
+        _search.Focused = OnFocused;
         _resultsArea.BorderBrush = Ui.Line;
-        _resultsArea.Child = _search.Results;
+        _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _body.ColumnDefinitions.Add(_previewColumn);
+        // Список прокручивается: поиск по расширению отдаёт сотни и тысячи файлов, они догружаются по мере прокрутки.
+        _search.Paged = true;
+        _search.Reloaded = () => _list.ChangeView(null, 0, null, true);
+        _list.Content = _search.Results;
+        _list.ViewChanged += (_, _) => { if (_list.ScrollableHeight - _list.VerticalOffset < 500) _search.LoadMore(); };
+        _body.Children.Add(_list);
+        Grid.SetColumn(_previewHost, 1);
+        _body.Children.Add(_previewHost);
+        _resultsArea.Child = _body;
         _hint.Margin = new Thickness(22, 8, 22, 12);
+    }
+
+    // ---------- предпросмотр файла ----------
+
+    private async void OnFocused(SearchResult? item)
+    {
+        try
+        {
+            string? path = App.Settings.SpotlightPreview && item?.PreviewPath != null && FilePreview.Supports(item.PreviewPath) ? item.PreviewPath : null;
+            if (path == _previewPath) return;
+            _previewPath = path;
+            int token = ++_previewToken;
+            if (path == null) { SetPreview(false); return; }
+            await Task.Delay(120); // при быстром переборе стрелками файлы не открываются зря
+            if (token != _previewToken || !IsOpen) return;
+            FrameworkElement? view = await FilePreview.BuildAsync(path, Dark);
+            if (token != _previewToken || !IsOpen) return;
+            if (view == null) { SetPreview(false); return; }
+            _previewHost.Child = view;
+            Ui.Slide(view, 18, 0, 0, 0, 0, 1, 240);
+            SetPreview(true);
+        }
+        catch (Exception ex) { Log.Write("Поиск, предпросмотр: " + ex.Message); }
+    }
+
+    /// <summary>Панель плавно расширяется, список сдвигается влево, справа открывается колонка предпросмотра.</summary>
+    private void SetPreview(bool on)
+    {
+        if (on == _previewOn && _grow == null) return;
+        _previewOn = on;
+        _growFrom = _width;
+        _growTo = on ? WideWidth : Width;
+        _growStart = DateTime.Now;
+        if (on) _body.MinHeight = 430;
+        if (_grow == null)
+        {
+            _grow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
+            _grow.Tick += (_, _) => GrowStep();
+        }
+        _grow.Start();
+    }
+
+    private void GrowStep()
+    {
+        double t = Math.Clamp((DateTime.Now - _growStart).TotalMilliseconds / 220.0, 0, 1);
+        double eased = 1 - Math.Pow(1 - t, 3);
+        _width = _growFrom + (_growTo - _growFrom) * eased;
+        _previewColumn.Width = new GridLength(Math.Max(0, (_width - Width) / (WideWidth - Width) * PreviewWidth));
+        if (t >= 1)
+        {
+            _grow?.Stop();
+            _grow = null;
+            if (!_previewOn) { _previewHost.Child = null; _body.MinHeight = 0; }
+        }
+        if (IsOpen) Refit();
+    }
+
+    private void ResetPreview()
+    {
+        _grow?.Stop();
+        _grow = null;
+        _previewOn = false;
+        _previewPath = null;
+        _previewToken++;
+        _width = Width;
+        _previewColumn.Width = new GridLength(0);
+        _previewHost.Child = null;
+        _body.MinHeight = 0;
     }
 
     private RECT _work;
@@ -699,6 +993,7 @@ internal sealed class SpotlightPopup : GlassPopup
         Log.Write("Поиск: вызов — открывается");
         _search.Dark = dark;
         _resultsArea.BorderBrush = Ui.Line;
+        ResetPreview();
         _search.Reset();
         _panel.Children.Clear();
         Grid row = _search.InputRow(64);
@@ -720,9 +1015,12 @@ internal sealed class SpotlightPopup : GlassPopup
         bool any = _search.Items.Count > 0;
         _resultsArea.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
         _hint.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        string hint = _search.Status ?? _hintText;
+        if (_hint.Text != hint) _hint.Text = hint;
         _panel.UpdateLayout();
-        _panel.Measure(new Windows.Foundation.Size(Width, double.PositiveInfinity));
-        ResizeTo(Width, Math.Max(64, _panel.DesiredSize.Height), Place);
+        double width = _width * Ui.Scale;
+        _panel.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+        ResizeTo(width, Math.Max(64, _panel.DesiredSize.Height), Place);
     }
 }
 

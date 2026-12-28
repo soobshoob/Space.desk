@@ -243,7 +243,8 @@ internal sealed class AltTabPopup : GlassPopup
             WinInfo window = _windows[i];
             var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(10, 7, 10, 0), VerticalAlignment = VerticalAlignment.Top };
             var icon = new Image { Width = 18, Height = 18 };
-            _ = Ui.LoadIconAsync(icon, window.Aumid.Length > 0 ? @"shell:AppsFolder\" + window.Aumid : window.ExePath, 64);
+            if (WindowIcons.For(window.Key) is { } own) icon.Source = own;
+            else _ = Ui.LoadIconAsync(icon, window.Aumid.Length > 0 ? @"shell:AppsFolder\" + window.Aumid : window.ExePath, 64);
             head.Children.Add(icon);
             TextBlock label = Ui.Text(window.Title, 12.5, false, 1);
             label.MaxWidth = TileWidth - 54;

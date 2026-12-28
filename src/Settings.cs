@@ -45,6 +45,7 @@ public sealed class Settings
     public int DockIconSize { get; set; } = 36;             // размер значков дока
     public string DockScreens { get; set; } = "primary";   // primary | cursor | all
     public bool SpotlightAtCursor { get; set; } = true;
+    public bool SpotlightPreview { get; set; } = true;   // предпросмотр файла справа в быстром поиске
     public bool WallpaperAuto { get; set; } = false;
     public string WallpaperDay { get; set; } = "";
     public string WallpaperNight { get; set; } = "";

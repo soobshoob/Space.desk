@@ -352,7 +352,7 @@ public sealed partial class DockWindow : Window
 
         Ui.Dark = _dark;
         IntPtr active = Foreground.Hwnd;
-        string signature = _dark + "|" + string.Join("|", items.Select(i => i.Key + (i.Windows.Count > 0 ? "+" : "-") + (i.Windows.Any(w => w.Hwnd == active) ? "*" : "")));
+        string signature = _dark + "|" + string.Join("|", items.Select(i => i.Key + (i.Windows.Count > 0 ? "+" : "-") + (i.Windows.Any(w => w.Hwnd == active) ? "*" : "") + (i.Windows.Count > 0 ? WindowIcons.Stamp(i.Key).ToString("x") : "")));
         _items = items;
         if (signature == _signature && !force) return;
         _signature = signature;
@@ -369,7 +369,9 @@ public sealed partial class DockWindow : Window
 
         double size = Math.Clamp(App.Settings.DockIconSize, 24, 44);
         var image = new Image { Width = size, Height = size };
-        _ = Ui.LoadIconAsync(image, item.Icon, 96);
+        // Программа запущена и сменила значок окна (например, под свою тему) — показываем его, иначе обычный.
+        if (running && WindowIcons.For(item.Key) is { } own) image.Source = own;
+        else _ = Ui.LoadIconAsync(image, item.Icon, 96);
         var button = new Button
         {
             Width = 48,
@@ -473,6 +475,9 @@ public sealed partial class DockWindow : Window
     }
 
     public void ReloadPins() => RefreshApps(force: true);
+
+    /// <summary>Сменился значок окна: перерисовать, если он есть в этом доке и меню не открыто.</summary>
+    public void RefreshIcons() { if (!_menuOpen) RefreshApps(force: false); }
 
     private void TogglePin(DockItem item)
     {

@@ -40,7 +40,10 @@ internal static class EverythingClient
     public static bool Available => _replyWindow != IntPtr.Zero && Find() != IntPtr.Zero;
 
     /// <summary>Вызывать из фонового потока. null — Everything не ответила.</summary>
-    public static List<(string path, bool isDir)>? Query(string text, int max)
+    /// <summary>Сколько всего результатов у последнего запроса (а не сколько вернулось).</summary>
+    public static int LastTotal { get; private set; }
+
+    public static List<(string path, bool isDir)>? Query(string text, int max, int offset = 0)
     {
         IntPtr everything = Find();
         if (everything == IntPtr.Zero || _replyWindow == IntPtr.Zero) return null;
@@ -60,7 +63,7 @@ internal static class EverythingClient
                 Marshal.WriteInt32(buffer, 0, unchecked((int)_replyWindow.ToInt64()));
                 Marshal.WriteInt32(buffer, 4, id);
                 Marshal.WriteInt32(buffer, 8, 0);
-                Marshal.WriteInt32(buffer, 12, 0);
+                Marshal.WriteInt32(buffer, 12, offset);
                 Marshal.WriteInt32(buffer, 16, max);
                 Marshal.Copy(query, 0, buffer + 20, query.Length);
                 var data = new COPYDATASTRUCT { dwData = new IntPtr(2) /* EVERYTHING_IPC_COPYDATAQUERYW */, cbData = size, lpData = buffer };
@@ -85,6 +88,7 @@ internal static class EverythingClient
 
             // EVERYTHING_IPC_LISTW: семь чисел, затем по три числа на результат (флаги, смещение имени, смещение папки)
             int count = Marshal.ReadInt32(data.lpData, 20);
+            LastTotal = Marshal.ReadInt32(data.lpData, 8);
             var list = new List<(string, bool)>(count);
             for (int i = 0; i < count; i++)
             {

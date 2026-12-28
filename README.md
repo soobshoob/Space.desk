@@ -54,6 +54,7 @@ Requirements: Windows 10 19041 or newer, x64, [.NET SDK 10](https://dotnet.micro
 ```
 build.cmd        build into dist\
 run.cmd          start the shell with its watchdog
+update-installed.cmd   rebuild and update an already installed copy
 ```
 
 To build the installer, create an empty file `make-setup.flag` next to `build.cmd` and build again; the result is `release\Space.desk-Setup.exe`.
