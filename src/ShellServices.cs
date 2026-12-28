@@ -325,6 +325,13 @@ internal static class Launcher
 
     public static void OpenFileManager() => Open(FileManager);
 
+    /// <summary>Корзина — в выбранном файловом менеджере: ему передаётся системный адрес корзины.</summary>
+    public static void OpenRecycleBin()
+    {
+        Log.Write("Корзина: открывается в " + Path.GetFileName(FileManager));
+        Open(FileManager, "shell:RecycleBinFolder");
+    }
+
     public static void Reveal(string path)
     {
         if (FileManager == "explorer.exe") Open("explorer.exe", "/select,\"" + path + "\"");

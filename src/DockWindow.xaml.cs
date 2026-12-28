@@ -502,5 +502,5 @@ public sealed partial class DockWindow : Window
         Launcher.OpenFolder(Launcher.DownloadsFolder);
     }
 
-    private void Bin_Click(object sender, RoutedEventArgs e) => Launcher.Open("explorer.exe", "shell:RecycleBinFolder");
+    private void Bin_Click(object sender, RoutedEventArgs e) => Launcher.OpenRecycleBin();
 }
