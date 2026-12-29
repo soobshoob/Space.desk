@@ -18,6 +18,7 @@ public sealed class WeatherPoint
 {
     public string Name { get; set; } = "";
     public string Detail { get; set; } = ""; // область, страна
+    public string Country { get; set; } = ""; // код страны: по нему выбирается язык названия
     public double Latitude { get; set; }
     public double Longitude { get; set; }
 }
@@ -53,13 +54,32 @@ internal static class Weather
     public static string MainName => App.Settings.WeatherPlace.Length > 0 ? App.Settings.WeatherPlace : L.T("Моё место");
     public static string Place => Shown == 0 ? MainName : Places[Shown - 1].Name;
 
-    private static string Key(int index)
+    public static string KeyOf(WeatherPoint point) => Num(point.Latitude) + "," + Num(point.Longitude);
+
+    /// <summary>Основное место; null, пока оно не определено.</summary>
+    public static WeatherPoint? Main => MainKnown ? new WeatherPoint { Name = MainName, Latitude = App.Settings.WeatherLatitude, Longitude = App.Settings.WeatherLongitude } : null;
+    public static WeatherPoint? ShownPoint => Shown == 0 ? Main : Places[Shown - 1];
+    public static Forecast? Of(WeatherPoint? point) => point == null ? null : Loaded.GetValueOrDefault(KeyOf(point));
+    public static Forecast? Current => Of(ShownPoint);
+    public static string Brief(WeatherPoint point) => Of(point) is { } f ? $"{Deg(f.Temp)}°  ·  {Describe(f.Code)}" : point.Detail;
+
+    private static readonly HashSet<string> Loading = new();
+
+    /// <summary>Прогноз для любого места (город из поиска), если его ещё нет или он старше двадцати минут.</summary>
+    public static async Task LoadAsync(WeatherPoint point)
     {
-        Settings s = App.Settings;
-        return index == 0 ? Num(s.WeatherLatitude) + "," + Num(s.WeatherLongitude) : Num(Places[index - 1].Latitude) + "," + Num(Places[index - 1].Longitude);
+        string key = KeyOf(point);
+        if (Of(point) is { } fresh && (DateTime.Now - fresh.LoadedAt).TotalMinutes < 20) return;
+        if (!Loading.Add(key)) return;
+        try { Loaded[key] = await FetchAsync(key); Problem = ""; }
+        catch (Exception ex) { Problem = L.T("нет связи"); Log.Write("Погода: " + ex.Message); await Task.Delay(5000); }
+        finally { Loading.Remove(key); Version++; }
     }
 
-    public static Forecast? Current => Shown == 0 && !MainKnown ? null : Loaded.GetValueOrDefault(Key(Shown));
+    private static async Task<Forecast> FetchAsync(string key) => Parse(await Http.GetStringAsync(
+        "https://api.open-meteo.com/v1/forecast?latitude=" + key.Replace(",", "&longitude=") +
+        "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code" +
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto"));
 
     public static string Describe(int code) => code switch
     {
@@ -123,23 +143,73 @@ internal static class Weather
         Show(shown == at + 1 ? 0 : shown > at + 1 ? shown - 1 : shown);
     }
 
-    /// <summary>Поиск города по названию, для окна «Города».</summary>
-    public static async Task<List<WeatherPoint>> SearchAsync(string name)
+    private static readonly Dictionary<string, string> Languages =
+        "DE:de AT:de CH:de LI:de UA:uk RU:ru BY:be PL:pl CZ:cs SK:sk HU:hu RO:ro MD:ro BG:bg RS:sr HR:hr SI:sl BA:bs MK:mk ME:sr AL:sq GR:el CY:el TR:tr LT:lt LV:lv EE:et FI:fi SE:sv NO:no DK:da IS:is NL:nl BE:nl LU:fr FR:fr MC:fr IT:it SM:it ES:es PT:pt BR:pt MX:es AR:es CL:es CO:es PE:es VE:es EC:es UY:es PY:es BO:es CU:es CR:es PA:es GT:es HN:es NI:es SV:es DO:es GE:ka AM:hy AZ:az KZ:kk KG:ky UZ:uz TJ:tg TM:tk MN:mn IL:he SA:ar AE:ar EG:ar JO:ar LB:ar IQ:ar SY:ar KW:ar QA:ar OM:ar YE:ar MA:ar TN:ar DZ:ar LY:ar IR:fa AF:fa CN:zh TW:zh HK:zh JP:ja KR:ko TH:th VN:vi ID:id"
+        .Split(' ').ToDictionary(p => p.Substring(0, 2), p => p.Substring(3));
+
+    private static async Task<List<(long id, WeatherPoint point)>> GeocodeAsync(string name, string language, int count)
     {
-        string url = "https://geocoding-api.open-meteo.com/v1/search?count=6&language=" + (L.English ? "en" : "uk") + "&name=" + Uri.EscapeDataString(name.Trim());
+        string url = "https://geocoding-api.open-meteo.com/v1/search?count=" + count + "&language=" + language + "&name=" + Uri.EscapeDataString(name.Trim());
         using JsonDocument found = JsonDocument.Parse(await Http.GetStringAsync(url));
-        var list = new List<WeatherPoint>();
+        var list = new List<(long, WeatherPoint)>();
         if (!found.RootElement.TryGetProperty("results", out JsonElement results)) return list;
         foreach (JsonElement r in results.EnumerateArray())
         {
             string Part(string key) => r.TryGetProperty(key, out JsonElement v) ? v.GetString() ?? "" : "";
-            list.Add(new WeatherPoint
+            list.Add((r.GetProperty("id").GetInt64(), new WeatherPoint
             {
-                Name = Part("name"), Latitude = r.GetProperty("latitude").GetDouble(), Longitude = r.GetProperty("longitude").GetDouble(),
+                Name = Part("name"), Latitude = r.GetProperty("latitude").GetDouble(), Longitude = r.GetProperty("longitude").GetDouble(), Country = Part("country_code"),
                 Detail = string.Join(", ", new[] { Part("admin1"), Part("country") }.Where(p => p.Length > 0)),
-            });
+            }));
         }
         return list;
+    }
+
+    /// <summary>Поиск города по названию. Сам город называется так, как в своей стране; область и страна — на языке интерфейса.</summary>
+    public static async Task<List<WeatherPoint>> SearchAsync(string name)
+    {
+        string own = L.English ? "en" : "uk";
+        var found = await GeocodeAsync(name, own, 6);
+        // Тот же запрос на языке страны возвращает те же места, но с местными названиями.
+        await Task.WhenAll(found.Select(f => Languages.GetValueOrDefault(f.point.Country, "en")).Distinct().Where(l => l != own).Select(async language =>
+        {
+            try
+            {
+                var local = (await GeocodeAsync(name, language, 20)).ToDictionary(l => l.id, l => l.point.Name);
+                foreach (var (id, point) in found)
+                    if (Languages.GetValueOrDefault(point.Country, "en") == language && local.TryGetValue(id, out string? native) && native.Length > 0) point.Name = native;
+            }
+            catch (Exception ex) { Log.Write("Погода, местные названия: " + ex.Message); }
+        }));
+        return found.Select(f => f.point).ToList();
+    }
+
+    /// <summary>Местное название города, который стоит в этой точке; пусто — рядом городов нет.</summary>
+    private static async Task<(string name, string country)> NativeAsync(double latitude, double longitude)
+    {
+        var (name, country) = await Task.Run(() => Nearest(latitude, longitude));
+        if (name.Length == 0) return ("", "");
+        try
+        {
+            var local = (await GeocodeAsync(name, Languages.GetValueOrDefault(country, "en"), 20)).Select(l => l.point)
+                .Where(p => Distance(p.Latitude, p.Longitude, latitude, longitude) < 30).OrderBy(p => Distance(p.Latitude, p.Longitude, latitude, longitude) > 12).FirstOrDefault();
+            if (local != null) name = local.Name;
+        }
+        catch { }
+        return (name, country);
+    }
+
+    /// <summary>Города, добавленные раньше, были записаны в переводе: один раз возвращаем им собственные названия.</summary>
+    private static async Task RenameAsync()
+    {
+        List<WeatherPoint> old = Places.Where(p => p.Country.Length == 0).ToList();
+        foreach (WeatherPoint point in old)
+        {
+            var (name, country) = await NativeAsync(point.Latitude, point.Longitude);
+            if (name.Length > 0) point.Name = name;
+            point.Country = country.Length > 0 ? country : "-";
+        }
+        if (old.Count > 0) App.Settings.Save();
     }
 
     /// <summary>Обновляет показанный город, если данные старше двадцати минут. Вызывать можно часто.</summary>
@@ -156,12 +226,10 @@ internal static class Weather
         try
         {
             if (Shown == 0 && !await ResolveMainAsync()) { Version++; return; }
-            string key = Key(Shown);
-            string request = "https://api.open-meteo.com/v1/forecast?latitude=" + key.Replace(",", "&longitude=") +
-                             "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code" +
-                             "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto";
-            Forecast forecast = Parse(await Http.GetStringAsync(request));
-            Loaded[key] = forecast;
+            WeatherPoint? point = ShownPoint;
+            if (point == null) return;
+            Loaded[KeyOf(point)] = await FetchAsync(KeyOf(point));
+            await RenameAsync();
             Problem = "";
         }
         catch (Exception ex)
@@ -234,21 +302,9 @@ internal static class Weather
         }
         if (s.WeatherPlace.Length == 0)
         {
-            // Название ближайшего города — из списка внутри программы: координаты для этого никуда не отправляются.
-            double latitude = s.WeatherLatitude, longitude = s.WeatherLongitude;
-            string name = await Task.Run(() => Nearest(latitude, longitude));
-            if (name.Length > 0)
-            {
-                try
-                {
-                    // То же название на языке интерфейса.
-                    WeatherPoint? local = (await SearchAsync(name)).FirstOrDefault(p => Distance(p.Latitude, p.Longitude, latitude, longitude) < 30);
-                    if (local != null) name = local.Name;
-                }
-                catch { }
-                s.WeatherPlace = name;
-                s.Save();
-            }
+            // Ближайший город берём из списка внутри программы, а наружу уходит только его название, без координат.
+            var (name, _) = await NativeAsync(s.WeatherLatitude, s.WeatherLongitude);
+            if (name.Length > 0) { s.WeatherPlace = name; s.Save(); }
         }
         return true;
     }
@@ -260,13 +316,13 @@ internal static class Weather
     }
 
     /// <summary>Ближайший город из списка GeoNames (от 10 тысяч жителей). Крупному городу небольшая фора перед пригородом.</summary>
-    private static string Nearest(double latitude, double longitude)
+    private static (string name, string country) Nearest(double latitude, double longitude)
     {
         try
         {
             using var file = System.IO.File.OpenRead(System.IO.Path.Combine(AppContext.BaseDirectory, "data", "cities.tsv.gz"));
             using var reader = new System.IO.StreamReader(new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress));
-            string best = "";
+            string best = "", country = "";
             double score = 40;
             while (reader.ReadLine() is { } line)
             {
@@ -276,11 +332,11 @@ internal static class Weather
                 if (Math.Abs(la - latitude) > 0.5) continue;
                 double km = Distance(la, double.Parse(p[3], CultureInfo.InvariantCulture), latitude, longitude);
                 double value = km - 1.5 * Math.Log10(Math.Max(1, double.Parse(p[4], CultureInfo.InvariantCulture)));
-                if (value < score) { score = value; best = p[0]; }
+                if (value < score) { score = value; best = p[0]; country = p[1]; }
             }
-            return best;
+            return (best, country);
         }
-        catch (Exception ex) { Log.Write("Погода, список городов: " + ex.Message); return ""; }
+        catch (Exception ex) { Log.Write("Погода, список городов: " + ex.Message); return ("", ""); }
     }
 }
 
@@ -291,24 +347,31 @@ internal sealed class WeatherPage
     private readonly bool _dark;
     private int _version = -1;
 
-    public WeatherPage(bool dark) => _dark = dark;
+    private readonly WeatherPoint? _point; // задан — показываем только этот город, без выбора
+
+    public WeatherPage(bool dark, WeatherPoint? point = null) { _dark = dark; _point = point; }
 
     public void Update()
     {
-        _ = Weather.UpdateAsync();
+        if (_point != null) _ = Weather.LoadAsync(_point); else _ = Weather.UpdateAsync();
         if (_version == Weather.Version) return;
         _version = Weather.Version;
         Ui.Dark = _dark;
         Root.Children.Clear();
         var box = new StackPanel { Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
-        box.Children.Add(Cities());
-        if (Weather.Current is { } f)
+        if (_point == null) box.Children.Add(Cities());
+        else
+        {
+            box.Children.Add(Ui.Text(_point.Name, 18, true));
+            if (_point.Detail.Length > 0) box.Children.Add(Ui.Text(_point.Detail, 12, false, 0.6));
+        }
+        if ((_point == null ? Weather.Current : Weather.Of(_point)) is { } f)
         {
             box.Children.Add(Now(f));
             box.Children.Add(Hours(f));
             box.Children.Add(Week(f));
         }
-        else box.Children.Add(Ui.Text(Weather.Short, 13, false, 0.7));
+        else box.Children.Add(Ui.Text(_point == null ? Weather.Short : Weather.Problem.Length > 0 ? Weather.Problem : L.T("погода загружается"), 13, false, 0.7));
         Root.Children.Add(box);
     }
 

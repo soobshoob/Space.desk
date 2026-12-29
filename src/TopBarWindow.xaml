@@ -71,7 +71,7 @@
             <Button x:Name="QuickButton" Padding="8,3" MinWidth="0" MinHeight="0" Background="Transparent" BorderThickness="0" CornerRadius="12"
                     Click="Quick_Click">
                 <StackPanel Orientation="Horizontal" Spacing="10">
-                    <FontIcon x:Name="NetIcon" Glyph="&#xE701;" FontSize="14" />
+                    <ContentPresenter x:Name="NetHost" VerticalAlignment="Center" />
                     <FontIcon Glyph="&#xE767;" FontSize="14" />
                     <ContentPresenter x:Name="BatteryHost" VerticalAlignment="Center" />
                     <TextBlock x:Name="BatteryText" FontSize="13" VerticalAlignment="Center" />

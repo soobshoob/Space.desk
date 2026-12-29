@@ -51,7 +51,7 @@ Two things live outside the shell:
 
 ## What is inside
 
-**Top bar.** Active app, quick buttons, tray icons, keyboard layout, Wi-Fi, Bluetooth, volume, brightness, notifications, calendar, "keep awake". The field in the middle opens on hover: system load, network with VPN switches, a week of weather for your cities, or a music player.
+**Top bar.** Active app, quick buttons, tray icons, keyboard layout, Wi-Fi, Bluetooth, volume, brightness, notifications, calendar, "keep awake". The field in the middle opens on hover: system load, network with VPN switches, a week of weather for your cities, or a music player. The menu on the right connects Wi-Fi networks and Bluetooth devices and sets sleep time and the lid action. All of it is also available from search: `w berlin`, `wifi`, `bt`, `caf 45`, `sleep 30`, `lid`, `vol 40`.
 
 **Dock.** Start, all apps, pinned and running programs, Downloads, Recycle Bin. Window previews on hover, force-quit from the menu.
 

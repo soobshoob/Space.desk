@@ -121,6 +121,9 @@ internal class GlassPopup : Window
         else SetWindowRgn(Hwnd, IntPtr.Zero, true);
     }
 
+    /// <summary>Какой раскладкой начнётся ввод в панели.</summary>
+    protected virtual void PickLayout() => SyncLayout();
+
     /// <summary>Раскладка клавиатуры как в программе, из которой вызвали панель: иначе ввод начнётся на другом языке.</summary>
     internal static void SyncLayout()
     {
@@ -140,7 +143,7 @@ internal class GlassPopup : Window
         IsOpen = false;
         Activate();
         ForceForeground(Hwnd);
-        SyncLayout();
+        PickLayout();
         IsOpen = true;
         StartWatch();
     }
@@ -205,7 +208,7 @@ internal class GlassPopup : Window
         IsOpen = false;
         Activate();
         ForceForeground(Hwnd);
-        SyncLayout();
+        PickLayout();
         IsOpen = true;
         StartWatch();
 

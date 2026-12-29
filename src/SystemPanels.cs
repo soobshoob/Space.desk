@@ -24,6 +24,7 @@ internal interface IMMDeviceEnumerator
 {
     [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
     [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, [MarshalAs(UnmanagedType.Interface)] out IMMDevice device);
+    [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, [MarshalAs(UnmanagedType.Interface)] out IMMDevice device);
 }
 
 [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -135,16 +136,20 @@ internal static class Brightness
     }
 }
 
+/// <summary>Сеть Wi-Fi в списке: Secured — нужен пароль, Company — вход по учётной записи (802.1X).</summary>
+internal sealed record WifiNet(string Ssid, int Bars, bool Secured, bool Company);
+
 /// <summary>Wi-Fi и Bluetooth: состояние, включение, список сетей.</summary>
 internal static class Wireless
 {
     public static bool? WifiOn, BluetoothOn;
     public static string Ssid = "";
-    public static List<(string ssid, int bars)> Networks = new();
+    public static List<WifiNet> Networks = new();
     private static Radio? _wifi, _bluetooth;
     private static WiFiAdapter? _adapter;
+    private static DateTime _scannedAt = DateTime.MinValue;
 
-    public static async Task LoadAsync()
+    public static async Task LoadAsync(bool scan = false)
     {
         try
         {
@@ -156,12 +161,8 @@ internal static class Wireless
         }
         catch (Exception ex) { Log.Write("Радиомодули: " + ex.Message); }
 
-        try
-        {
-            var profile = Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile();
-            Ssid = profile != null && profile.IsWlanConnectionProfile ? profile.WlanConnectionProfileDetails.GetConnectedSsid() : "";
-        }
-        catch { Ssid = ""; }
+        await NetState.RefreshAsync();
+        Ssid = NetState.Ssid;
 
         try
         {
@@ -169,15 +170,21 @@ internal static class Wireless
             {
                 _adapter ??= (await WiFiAdapter.FindAllAdaptersAsync()).FirstOrDefault();
                 if (_adapter != null)
+                {
+                    if (scan && (DateTime.Now - _scannedAt).TotalSeconds > 12) { _scannedAt = DateTime.Now; await _adapter.ScanAsync(); }
                     Networks = _adapter.NetworkReport.AvailableNetworks
                         .Where(n => !string.IsNullOrWhiteSpace(n.Ssid))
                         .GroupBy(n => n.Ssid)
-                        .Select(g => (g.Key, (int)g.Max(n => n.SignalBars)))
-                        .OrderByDescending(n => n.Item1 == Ssid).ThenByDescending(n => n.Item2).Take(6).ToList();
+                        .Select(g => g.OrderByDescending(n => n.SignalBars).First())
+                        .Select(n => new WifiNet(n.Ssid, Math.Clamp((int)n.SignalBars, 1, 4),
+                            n.SecuritySettings.NetworkAuthenticationType != Windows.Networking.Connectivity.NetworkAuthenticationType.Open80211,
+                            n.SecuritySettings.NetworkAuthenticationType is Windows.Networking.Connectivity.NetworkAuthenticationType.Rsna or Windows.Networking.Connectivity.NetworkAuthenticationType.Wpa))
+                        .OrderByDescending(n => n.Ssid == Ssid).ThenByDescending(n => n.Bars).ThenBy(n => n.Ssid).Take(20).ToList();
+                }
             }
             else Networks = new();
         }
-        catch (Exception ex) { Log.Write("Сети Wi-Fi: " + ex.Message); Networks = new(); }
+        catch (Exception ex) { Log.Write("Сети Wi-Fi: " + ex.Message); }
     }
 
     public static async Task SetAsync(bool wifi, bool on)
@@ -193,21 +200,32 @@ internal static class Wireless
         catch (Exception ex) { Log.Write("Радиомодули: " + ex.Message); }
     }
 
-    /// <summary>Подключение к сети, для которой Windows уже знает пароль; иначе открывается системный выбор сети.</summary>
-    public static async Task ConnectAsync(string ssid)
+    public static void Disconnect()
+    {
+        try { _adapter?.Disconnect(); } catch (Exception ex) { Log.Write("Wi-Fi: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Подключается к сети. Пустая строка — получилось, "password" — нужен (или не подошёл) пароль, иначе текст ошибки.
+    /// Пароль никуда не записывается: его получает и хранит только Windows.
+    /// </summary>
+    public static async Task<string> ConnectAsync(string ssid, string? password = null)
     {
         try
         {
             var network = _adapter?.NetworkReport.AvailableNetworks.Where(n => n.Ssid == ssid).OrderByDescending(n => n.SignalBars).FirstOrDefault();
-            if (_adapter != null && network != null)
-            {
-                var result = await _adapter.ConnectAsync(network, WiFiReconnectionKind.Automatic);
-                if (result.ConnectionStatus == WiFiConnectionStatus.Success) return;
-                Log.Write("Wi-Fi: подключение к сети не удалось, " + result.ConnectionStatus);
-            }
+            if (_adapter == null || network == null) return L.T("сеть не видна");
+            WiFiConnectionResult result;
+            if (string.IsNullOrEmpty(password)) result = await _adapter.ConnectAsync(network, WiFiReconnectionKind.Automatic);
+            else result = await _adapter.ConnectAsync(network, WiFiReconnectionKind.Automatic, new Windows.Security.Credentials.PasswordCredential { Password = password });
+            Log.Write("Wi-Fi: подключение — " + result.ConnectionStatus);
+            if (result.ConnectionStatus == WiFiConnectionStatus.Success) return "";
+            WifiNet? known = Networks.FirstOrDefault(n => n.Ssid == ssid);
+            if (known?.Company == true) { Launcher.Open("ms-availablenetworks:"); return L.T("для входа нужна учётная запись, открыто окно Windows"); }
+            if (result.ConnectionStatus == WiFiConnectionStatus.InvalidCredential || (known?.Secured == true && string.IsNullOrEmpty(password))) return "password";
+            return result.ConnectionStatus == WiFiConnectionStatus.Timeout ? L.T("сеть не ответила") : L.T("подключиться не удалось");
         }
-        catch (Exception ex) { Log.Write("Wi-Fi: " + ex.Message); }
-        Launcher.Open("ms-availablenetworks:");
+        catch (Exception ex) { Log.Write("Wi-Fi: " + ex.Message); return ex.Message; }
     }
 }
 
@@ -236,13 +254,46 @@ internal sealed class QuickPopup : GlassPopup
 
     private int _brightness = -2; // -2: ещё не спрашивали, -1: недоступна
     private DateTime _lastBrightness = DateTime.MinValue;
+    private string _page = "";    // "" — главная, иначе wifi, bluetooth, sleep
+    private Pane? _pane;
+    private DispatcherTimer? _paneTimer;
 
-    public void Toggle(RECT anchor, bool dark)
+    public void Toggle(RECT anchor, bool dark, string page = "", string ssid = "")
     {
         if (!BeginToggle(dark)) return;
         _anchor = anchor;
+        _page = page;
+        if (page.Length > 0) { ShowPage(dark, page, ssid); return; }
         Build(dark);
         _ = RefreshAsync(dark);
+    }
+
+    protected override void OnHidden()
+    {
+        _paneTimer?.Stop();
+        _pane = null;
+        _page = "";
+        BluetoothList.StopScan();
+    }
+
+    /// <summary>Подробности в том же окне: сети Wi-Fi, устройства Bluetooth, сон и крышка.</summary>
+    private void ShowPage(bool dark, string page, string ssid = "")
+    {
+        _dark = dark;
+        Ui.Dark = dark;
+        _page = page;
+        void Back() { _paneTimer?.Stop(); _pane = null; _page = ""; BluetoothList.StopScan(); Build(dark); _ = RefreshAsync(dark); }
+        _pane = page switch { "wifi" => Panes.Wifi(dark, Back, ssid), "bluetooth" => Panes.Bluetooth(dark, Back), _ => Panes.Sleep(dark, Back) };
+        _pane.Update();
+        var panel = new StackPanel { Padding = new Thickness(14) };
+        panel.Children.Add(_pane.Root);
+        Present(panel, 400, 420, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
+        if (_paneTimer == null)
+        {
+            _paneTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _paneTimer.Tick += (_, _) => { if (IsOpen) _pane?.Update(); };
+        }
+        _paneTimer.Start();
     }
 
     private async Task RefreshAsync(bool dark)
@@ -250,14 +301,28 @@ internal sealed class QuickPopup : GlassPopup
         Task<int> brightness = Task.Run(Brightness.Get);
         await Wireless.LoadAsync();
         _brightness = await brightness;
-        if (IsOpen) Build(dark);
+        if (IsOpen && _page.Length == 0) Build(dark);
+    }
+
+    /// <summary>Плитка со стрелкой: сама плитка переключает, стрелка открывает подробности.</summary>
+    private Grid Split(Button tile, bool on, bool dark, string page)
+    {
+        var grid = new Grid();
+        grid.Children.Add(tile);
+        Button more = Ui.Flat(Ui.Icon("\uE76C", 12), () => ShowPage(dark, page), 12, 12, 14);
+        more.HorizontalAlignment = HorizontalAlignment.Right;
+        more.Margin = new Thickness(0, 0, 4, 0);
+        if (on) more.Foreground = Ui.Paper(dark);
+        ToolTipService.SetToolTip(more, L.T("Подробнее"));
+        grid.Children.Add(more);
+        return grid;
     }
 
     private Button Tile(string glyph, string title, string subtitle, bool on, bool dark, Action click)
     {
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(Ui.Text(title, 14, true));
-        if (subtitle.Length > 0) text.Children.Add(Ui.Text(subtitle, 12, false, 0.75));
+        if (subtitle.Length > 0) { TextBlock small = Ui.Text(subtitle, 12, false, 0.75); small.MaxWidth = 94; small.HorizontalAlignment = HorizontalAlignment.Left; text.Children.Add(small); }
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         row.Children.Add(Ui.Icon(glyph, 18));
         row.Children.Add(text);
@@ -320,16 +385,17 @@ internal sealed class QuickPopup : GlassPopup
         });
         GetSystemPowerStatus(out SYSTEM_POWER_STATUS power);
         bool hasBattery = power.BatteryLifePercent <= 100 && (power.BatteryFlag & 128) == 0;
-        Button battery = Tile("\uE83F", hasBattery ? power.BatteryLifePercent + " %" : L.T("От сети"), hasBattery ? (power.ACLineStatus == 1 ? L.T("заряжается") : L.T("от батареи")) : "", false, dark,
-            () => { HidePopup(); Launcher.Open("ms-settings:powersleep"); });
-        Grid.SetColumn(bluetooth, 1);
+        Button battery = Tile("\uE83F", hasBattery ? power.BatteryLifePercent + " %" : L.T("От сети"), hasBattery ? (power.ACLineStatus == 1 ? L.T("заряжается") : L.T("сон, крышка")) : L.T("сон, экран"), false, dark,
+            () => ShowPage(dark, "sleep"));
+        Grid wifiTile = Split(wifi, wifiOn, dark, "wifi"), btTile = Split(bluetooth, btOn, dark, "bluetooth"), powerTile = Split(battery, false, dark, "sleep");
+        Grid.SetColumn(btTile, 1);
         Grid.SetRow(awake, 1);
-        Grid.SetRow(battery, 1);
-        Grid.SetColumn(battery, 1);
-        tiles.Children.Add(wifi);
-        tiles.Children.Add(bluetooth);
+        Grid.SetRow(powerTile, 1);
+        Grid.SetColumn(powerTile, 1);
+        tiles.Children.Add(wifiTile);
+        tiles.Children.Add(btTile);
         tiles.Children.Add(awake);
-        tiles.Children.Add(battery);
+        tiles.Children.Add(powerTile);
         // Уведомления: здесь только состояние, сроки выбираются в меню.
         Button toasts = Tile(ToastMode.Glyph, L.T("Уведомления"), ToastMode.Describe(), !ToastMode.On, dark, () => { HidePopup(); App.ToastPopup.Toggle(_anchor, dark); });
         Grid.SetRow(toasts, 2);
@@ -368,31 +434,9 @@ internal sealed class QuickPopup : GlassPopup
             panel.Children.Add(SliderRow("\uE706", slider));
         }
 
-        // Сети
-        if (Wireless.Networks.Count > 0)
-        {
-            panel.Children.Add(Ui.Divider());
-            var list = new StackPanel();
-            foreach (var (ssid, bars) in Wireless.Networks)
-            {
-                bool current = ssid == Wireless.Ssid;
-                string name = ssid;
-                list.Children.Add(Ui.Row("\uE701", ssid, current ? L.T("подключено") : new string('●', Math.Clamp(bars, 1, 4)), async () =>
-                {
-                    if (current) return;
-                    await Wireless.ConnectAsync(name);
-                    await Task.Delay(1500);
-                    await RefreshAsync(dark);
-                }));
-            }
-            panel.Children.Add(list);
-        }
-
         panel.Children.Add(Ui.Divider());
         var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        foot.Children.Add(Ui.Pill(L.T("Сети"), false, dark, () => { HidePopup(); Launcher.Open("ms-settings:network"); }, 32));
         foot.Children.Add(Ui.Pill(L.T("Звук"), false, dark, () => { HidePopup(); Launcher.Open("ms-settings:sound"); }, 32));
-        foot.Children.Add(Ui.Pill("Bluetooth", false, dark, () => { HidePopup(); Launcher.Open("ms-settings:bluetooth"); }, 32));
         foot.Children.Add(Ui.Pill(L.T("Все параметры"), false, dark, () => { HidePopup(); Launcher.Open("ms-settings:"); }, 32));
         panel.Children.Add(foot);
 
@@ -754,6 +798,7 @@ internal sealed class NotchView
         // Колесо мыши листает по одному виду; жест тачпада обрабатывает сама лента.
         _root.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
         {
+            if (ScrollList.JustScrolled) { e.Handled = true; return; } // колесо крутили над списком
             var props = e.GetCurrentPoint(_root).Properties;
             int delta = props.MouseWheelDelta;
             if (delta == 0 || delta % 120 != 0) return;

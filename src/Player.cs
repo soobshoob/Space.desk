@@ -47,6 +47,18 @@ internal static class Media
     public static string Text => Artist.Length > 0 && Title.Length > 0 ? Title + " · " + Artist : Title;
     public static string SourceKey => _shown;
 
+    /// <summary>Сейчас идёт видео (музыкальные программы не в счёт; браузер — в счёт, он не отличает одно от другого).</summary>
+    public static bool Watching { get; private set; }
+    private static readonly string[] Browsers = { "chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "yandex", "arc" };
+
+    private static bool IsVideo(Session s)
+    {
+        var info = s.GetPlaybackInfo();
+        if (info?.PlaybackStatus != SessionStatus.Playing) return false;
+        string id = (s.SourceAppUserModelId ?? "").ToLowerInvariant();
+        return Browsers.Any(id.Contains) || info.PlaybackType != Windows.Media.MediaPlaybackType.Music && !id.Contains("spotify");
+    }
+
     public static event Action? Changed;
     public static void Notify() => Changed?.Invoke();
 
@@ -67,6 +79,7 @@ internal static class Media
     {
         _session = null;
         Title = Artist = "";
+        Watching = false;
         Playing = CanShuffle = Shuffle = CanRepeat = CanNext = CanPrevious = false;
         Repeat = RepeatMode.None;
         Cover = null;
@@ -82,6 +95,7 @@ internal static class Media
         _manager ??= await SessionManager.RequestAsync();
         List<Session> sessions = _manager.GetSessions().ToList();
         if (sessions.Count == 0) { Clear(); return; }
+        Watching = sessions.Any(IsVideo);
 
         // Ключ — программа и её номер по порядку: у одной программы может быть два источника.
         var seen = new Dictionary<string, int>();

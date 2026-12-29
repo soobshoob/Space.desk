@@ -48,6 +48,7 @@ public sealed class Settings
     public int TrayIconSize { get; set; } = 16;             // размер значков трея
     public int DockIconSize { get; set; } = 36;             // размер значков дока
     public string DockScreens { get; set; } = "primary";   // primary | cursor | all
+    public bool SpotlightEnglish { get; set; } = true;      // в быстром поиске сразу английская раскладка
     public bool SpotlightAtCursor { get; set; } = true;
     public string ProgramIcon { get; set; } = "color"; // значок самой программы: color | mono
     public string ToastMode { get; set; } = "on";     // on — показывать, dnd — не беспокоить, off — выключены
@@ -120,11 +121,12 @@ public sealed class Settings
                     s.Version = 2;
                     if (s.TopTheme == "auto") s.TopTheme = "match";
                 }
+                if (s.Version < 3) { s.Version = 3; s.WeatherPlace = ""; } // название города было в переводе: определим заново
                 return s;
             }
         }
         catch (Exception ex) { Log.Write("Настройки не прочитаны: " + ex.Message); }
-        return new Settings { Version = 2 };
+        return new Settings { Version = 3 };
     }
 
     public void Save()

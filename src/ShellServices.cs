@@ -728,6 +728,11 @@ internal sealed class SearchResult
     public string? PreviewPath;
     /// <summary>Не действие, а подсказка: по Enter этот текст подставляется в строку поиска.</summary>
     public string? Fill;
+    /// <summary>Значок оболочки вместо значка файла.</summary>
+    public string Glyph = "";
+    /// <summary>Живая панель справа (погода, Wi-Fi, питание). Строки с одним ключом делят одну панель.</summary>
+    public Func<bool, Pane>? Pane;
+    public string PaneKey = "";
 }
 
 internal static class SearchService
@@ -910,7 +915,12 @@ internal static class SearchService
         string[] tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (tokens.Length == 0) return results;
         if (ShellCommands.Explicit(text)) return ShellCommands.Rows(text);
-        results.AddRange(SearchPlugins.Before(text));
+        List<SearchResult> exact = SearchPlugins.Before(text), bar = BarCommands.Rows(text, cancel);
+        if (cancel.IsCancellationRequested) return results;
+        if (bar.Count > 0 && exact.Count > 0 && exact[0].Pane == null) { exact[0].Pane = bar[0].Pane; exact[0].PaneKey = bar[0].PaneKey; } // «sleep» усыпляет сразу, но панель сна рядом
+        results.AddRange(exact);
+        results.AddRange(bar);
+        max = Math.Max(max, results.Count + (bar.Count > 0 ? 3 : 1));
 
         // Затем программы.
         var apps = Apps.All

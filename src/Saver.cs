@@ -53,9 +53,36 @@ internal static class Saver
     {
         Settings s = App.Settings;
         if (!s.SaverOn || Running || s.SaverFolder.Length == 0) return;
-        if (IdleSeconds < Math.Max(1, s.SaverIdleMinutes) * 60) return;
-        if (Foreground.IsFullscreen) return; // фильм или игра на весь экран
+        double wait = Math.Max(1, s.SaverIdleMinutes) * 60;
+        if (IdleSeconds < wait) return;
+        string reason = Watching();
+        if (reason.Length > 0)
+        {
+            if (_watchedAt == DateTime.MinValue || (DateTime.Now - _watchedAt).TotalSeconds > 30) Log.Write("Заставка отложена: " + reason);
+            _watchedAt = DateTime.Now;
+            return;
+        }
+        if ((DateTime.Now - _watchedAt).TotalSeconds < wait) return; // видео кончилось: отсчёт начинается заново
         Start(preview: false);
+    }
+
+    private static DateTime _watchedAt = DateTime.MinValue;
+
+    /// <summary>На экране что-то смотрят: видео в браузере или плеере, полноэкранное окно на любом мониторе. Пусто — нет.</summary>
+    private static string Watching()
+    {
+        if (Media.Watching) return "играет видео";
+        // Плееры и браузеры просят не гасить экран, пока идёт видео. Наш собственный запрос («Не засыпать») не в счёт.
+        if (!(Caffeine.Active && App.Settings.CaffeineDisplay) && PowerPlan.ScreenHeld) return "программа просит не гасить экран";
+        if (Foreground.IsFullscreen) return "полный экран";
+        var seen = new HashSet<IntPtr>();
+        foreach (WinInfo w in WindowTracker.Snapshot())
+        {
+            if (IsIconic(w.Hwnd)) continue;
+            IntPtr monitor = MonitorFromWindow(w.Hwnd, 2);
+            if (seen.Add(monitor) && Tiler.IsFullscreen(w.Hwnd, BoundsOf(w.Hwnd), InfoOf(monitor).rcMonitor)) return "полный экран"; // верхнее окно монитора
+        }
+        return "";
     }
 
     private static void LoadPhotos()

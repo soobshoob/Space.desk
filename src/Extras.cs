@@ -165,10 +165,8 @@ internal static class SearchPlugins
         // Команды оболочки
         (string words, string title, Action run)[] commands =
         {
-            ("не засыпать не засинати кофеин кофеїн awake caffeine keep awake", L.T("Не засыпать: 2 часа"), () => Caffeine.Set(120, App.Settings.CaffeineDisplay)),
-            ("не засыпать выключить не засинати вимкнути кофеїн awake off", L.T("Не засыпать: выключить"), () => Caffeine.Set(0, false)),
-            ("не беспокоить не турбувати уведомления сповіщення тишина тиша dnd do not disturb notifications", L.T("Не беспокоить: 1 час"), () => ToastMode.Set("dnd", 60)),
-            ("включить уведомления увімкнути сповіщення notifications on", L.T("Показывать уведомления"), () => ToastMode.Set("on")),
+            ("не засыпать не засинати keep awake", L.T("Не засыпать: 2 часа"), () => Caffeine.Set(120, App.Settings.CaffeineDisplay)),
+            ("не беспокоить не турбувати тишина тиша do not disturb", L.T("Не беспокоить: 1 час"), () => ToastMode.Set("dnd", 60)),
             ("заблокировать заблокувати блокування блокировка lock", L.T("Заблокировать компьютер"), () => LockWorkStation()),
             ("параметры параметри налаштування настройки windows settings", L.T("Параметры Windows"), () => Launcher.Open("ms-settings:")),
             ("плитки окна вікна расставить розставити tile", L.T("Расставить окна плитками сейчас"), () => Tiler.ArrangeNow()),
@@ -250,6 +248,33 @@ internal static class Tiler
     private static bool _force;
 
     public static void ArrangeNow() { _force = true; Tick(); }
+
+    private static readonly HashSet<IntPtr> Fitted = new();
+    public static void RefitAll() => Fitted.Clear();
+
+    /// <summary>
+    /// У дока своя полоса: окно, которое впервые показалось и заходит на неё, один раз поднимаем и укорачиваем.
+    /// Если потом пользователь сам сдвинет окно ниже, не спорим.
+    /// </summary>
+    public static void FitAbove(IntPtr monitor)
+    {
+        MONITORINFO info = InfoOf(monitor);
+        RECT work = info.rcWork;
+        if ((GetAsyncKeyState(0x01) & 0x8000) != 0) return;
+        foreach (WinInfo w in WindowTracker.Snapshot())
+        {
+            if (Fitted.Contains(w.Hwnd) || IsIconic(w.Hwnd) || IsZoomed(w.Hwnd) || MonitorFromWindow(w.Hwnd, 2) != monitor) continue;
+            RECT b = BoundsOf(w.Hwnd);
+            if (IsFullscreen(w.Hwnd, b, info.rcMonitor)) continue;
+            Fitted.Add(w.Hwnd);
+            if (b.Bottom <= work.Bottom + 4 || b.Top >= work.Bottom) continue;
+            bool sizable = (GetWindowLongPtr(w.Hwnd, GWL_STYLE).ToInt64() & WS_THICKFRAME) != 0;
+            GetWindowRect(w.Hwnd, out RECT outer);
+            int height = sizable ? Math.Min(b.Height, work.Height) : b.Height, top = Math.Max(work.Top, Math.Min(b.Top, work.Bottom - height));
+            if (sizable && b.Top >= work.Top && work.Bottom - b.Top >= 300) { top = b.Top; height = work.Bottom - b.Top; }
+            SetWindowPos(w.Hwnd, IntPtr.Zero, outer.Left, top - (b.Top - outer.Top), outer.Width, height + (outer.Height - b.Height), SWP_NOZORDER | SWP_NOACTIVATE | 0x4000 /* SWP_ASYNCWINDOWPOS */);
+        }
+    }
 
     /// <summary>Нужна ли программе вся ширина экрана: выбор пользователя важнее списка.</summary>
     public static bool IsWide(string key, string exe)
@@ -360,7 +385,8 @@ internal static class Tiler
                     break;
                 }
 
-                string signature = mode + "/" + App.Settings.TileGap + "/" + string.Join(",", order.Select(h => h + (Wide.Contains(h) ? "w" : "")));
+                RECT place = InfoOf(monitor).rcWork; // док занял или освободил место — раскладываем заново
+                string signature = mode + "/" + App.Settings.TileGap + "/" + place.Left + "," + place.Top + "," + place.Right + "," + place.Bottom + "/" + string.Join(",", order.Select(h => h + (Wide.Contains(h) ? "w" : "")));
                 if (!_force && Applied.TryGetValue(monitor, out string? last) && last == signature) continue;
                 Applied[monitor] = signature;
                 // Если какое-то окно не сжалось до своей плитки, раскладываем ещё раз, уже зная его размер.

@@ -160,7 +160,10 @@ internal sealed class CaffeinePopup : GlassPopup
         Build(dark);
     }
 
-    private void Build(bool dark)
+    private void Build(bool dark) => Present(Content(dark, () => Build(dark)), 310, 280, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
+
+    /// <summary>Содержимое: то же самое показывает быстрый поиск.</summary>
+    internal static StackPanel Content(bool dark, Action rebuild)
     {
         Ui.Dark = dark;
         var panel = new StackPanel { Spacing = 12, Padding = new Thickness(14) };
@@ -188,7 +191,7 @@ internal sealed class CaffeinePopup : GlassPopup
             Button pill = Ui.Pill(options[i].label, Caffeine.Choice == minutes, dark, () =>
             {
                 Caffeine.Set(minutes, App.Settings.CaffeineDisplay);
-                Build(dark);
+                rebuild();
             });
             pill.HorizontalAlignment = HorizontalAlignment.Stretch;
             pill.Padding = new Thickness(4, 0, 4, 0);
@@ -228,7 +231,7 @@ internal sealed class CaffeinePopup : GlassPopup
             panel.Children.Add(off);
         }
 
-        Present(panel, 310, 280, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
+        return panel;
     }
 }
 
@@ -236,7 +239,7 @@ internal sealed class CaffeinePopup : GlassPopup
 internal sealed class SettingsPopup : GlassPopup
 {
     private RECT _anchor;
-    private int _tab;
+    private int _tab, _help;
 
     public void Toggle(RECT anchor, bool dark)
     {
@@ -252,21 +255,47 @@ internal sealed class SettingsPopup : GlassPopup
         Build();
     }
 
-    /// <summary>Строка параметра: название слева, управление справа.</summary>
-    private static Grid Row(string title, FrameworkElement control, string? hint = null)
+    // Значки параметров: по ним строку находят быстрее, чем по тексту.
+    private static readonly Dictionary<string, string> Glyphs = new()
     {
-        var grid = new Grid { ColumnSpacing = 12, MinHeight = 40 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(Ui.Text(title, 13.5));
+        ["Жидкое стекло"] = "\uE81E", ["Прозрачность"] = "\uEB42", ["Размер текста"] = "\uE8D2", ["Значки трея"] = "\uE70D", ["Значки дока"] = "\uE71D",
+        ["Значок программы"] = "\uE790", ["Заметки"] = "\uE70B", ["Верхняя полоса"] = "\uE8A1", ["Док, «Пуск» и поиск"] = "\uE771", ["Обои по времени суток"] = "\uE91B",
+        ["Днём"] = "\uE706", ["Ночью"] = "\uE708", ["Смена"] = "\uE823", ["Кнопки слева"] = "\uE8FD", ["Высота"] = "\uE740", ["Заряд"] = "\uE83F",
+        ["Кнопка «Не засыпать»"] = "\uEC32", ["Город для погоды"] = "\uE707", ["Часы"] = "\uE823", ["Формат даты и времени"] = "\uE787", ["Док"] = "\uE75B",
+        ["Док всегда поверх окон"] = "\uE718", ["Док на мониторах"] = "\uE7F4", ["Плитки окон"] = "\uF0E2", ["Просвет между окнами"] = "\uE799",
+        ["Показывать заставку"] = "\uE7F4", ["Папка с фотографиями"] = "\uE8B7", ["Включать через"] = "\uE916", ["Движение"] = "\uE7C2", ["Одна фотография"] = "\uE8B9",
+        ["Переход"] = "\uE8AB", ["Блокировать компьютер после заставки"] = "\uE72E", ["Проверка"] = "\uE768", ["Файловый менеджер"] = "\uE8B7",
+        ["Клавиша Win открывает «Пуск» оболочки"] = "\uE765", ["Поиск на мониторе с курсором"] = "\uE7F4", ["Английская раскладка в поиске"] = "\uE8C1", ["Предпросмотр файлов в поиске"] = "\uE8FF",
+        ["Уведомления в стиле оболочки"] = "\uEA8F", ["Уведомления в Windows"] = "\uE7E7", ["В Windows они выключены"] = "\uE7E7", ["Свой переключатель окон Alt+Tab"] = "\uE7C4",
+        ["Прятать системный индикатор громкости"] = "\uE767", ["Свой список значков трея"] = "\uE70D", ["Скрывать панель задач Windows"] = "\uE75B", ["Запускать вместе с Windows"] = "\uE7E8",
+    };
+
+    private static UIElement Name(string title, string? hint)
+    {
+        string glyph = title.StartsWith("Мова") ? "\uE774" : Glyphs.FirstOrDefault(g => L.T(g.Key) == title).Value ?? "\uE713";
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        FontIcon icon = Ui.Icon(glyph, 15);
+        icon.Width = 18;
+        icon.Opacity = 0.8;
+        row.Children.Add(icon);
+        row.Children.Add(Ui.Text(title, 13.5));
         if (hint != null)
         {
-            TextBlock small = Ui.Text(hint, 11.5, false, 0.55);
-            small.TextWrapping = TextWrapping.Wrap;
-            text.Children.Add(small);
+            // Пояснение не занимает место: оно появляется, если навести на значок.
+            var info = new Border { Background = Ui.Clear, Padding = new Thickness(2), Child = new FontIcon { Glyph = "\uE946", FontSize = 12, Opacity = 0.5 } };
+            ToolTipService.SetToolTip(info, hint);
+            row.Children.Add(info);
         }
-        grid.Children.Add(text);
+        return row;
+    }
+
+    /// <summary>Строка параметра: значок и название слева, управление справа.</summary>
+    private static Grid Row(string title, FrameworkElement control, string? hint = null)
+    {
+        var grid = new Grid { ColumnSpacing = 12, MinHeight = 42 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(Name(title, hint));
         control.VerticalAlignment = VerticalAlignment.Center;
         control.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(control, 1);
@@ -277,8 +306,8 @@ internal sealed class SettingsPopup : GlassPopup
     /// <summary>Строка, где управление занимает всю ширину под названием.</summary>
     private static StackPanel Wide(string title, FrameworkElement control)
     {
-        var panel = new StackPanel { Spacing = 6, Padding = new Thickness(0, 8, 0, 8) };
-        panel.Children.Add(Ui.Text(title, 13.5));
+        var panel = new StackPanel { Spacing = 7, Padding = new Thickness(0, 9, 0, 9) };
+        panel.Children.Add(Name(title, null));
         control.HorizontalAlignment = HorizontalAlignment.Stretch;
         panel.Children.Add(control);
         return panel;
@@ -333,17 +362,39 @@ internal sealed class SettingsPopup : GlassPopup
         Ui.Dark = dark;
         (string, string)[] themes = { (L.T("Контраст"), "auto"), (L.T("Как фон"), "match"), (L.T("Светлая"), "light"), (L.T("Тёмная"), "dark") };
 
-        var panel = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 16) };
-        var head = new Grid();
-        head.Children.Add(Ui.Text(L.T("Параметры"), 16, true));
-        TextBlock version = Ui.Text(L.T("версия ") + App.VersionText, 12, false, 0.5);
-        version.HorizontalAlignment = HorizontalAlignment.Right;
-        version.VerticalAlignment = VerticalAlignment.Center;
-        head.Children.Add(version);
-        panel.Children.Add(head);
+        // Слева разделы со значками, справа — выбранный раздел.
+        (string glyph, string title, int tab)[] sections =
+        {
+            ("\uE790", L.T("Вид"), 0), ("\uE8A1", L.T("Полоса"), 1), ("\uE7C4", L.T("Окна и док"), 2), ("\uE91B", L.T("Заставка"), 4), ("\uE770", L.T("Система"), 3), ("\uE897", L.T("Справка"), 5),
+        };
+        var outer = new Grid { Padding = new Thickness(12, 14, 16, 16), ColumnSpacing = 16 };
+        outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(148 * Ui.Scale) });
+        outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var nav = new StackPanel { Spacing = 3 };
+        foreach (var (glyph, title, tab) in sections)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            FontIcon icon = Ui.Icon(glyph, 17);
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            line.Children.Add(icon);
+            line.Children.Add(Ui.Text(title, 14, tab == _tab));
+            Button button = Ui.Flat(line, () => { _tab = tab; Build(); }, 12, 12, 10);
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            if (tab == _tab) { button.Background = Ui.Ink(dark); button.Foreground = Ui.Paper(dark); }
+            nav.Children.Add(button);
+        }
+        TextBlock version = Ui.Text(L.T("версия ") + App.VersionText, 11.5, false, 0.45);
+        version.Margin = new Thickness(12, 10, 0, 0);
+        nav.Children.Add(version);
+        outer.Children.Add(nav);
 
-        FrameworkElement tabs = Ui.Seg(new[] { (L.T("Вид"), 0), (L.T("Полоса"), 1), (L.T("Окна"), 2), (L.T("Заставка"), 4), (L.T("Система"), 3), (L.T("Справка"), 5) }, _tab, dark, v => { _tab = v; Build(); }, stretch: true, height: 32);
-        panel.Children.Add(tabs);
+        var panel = new StackPanel { Spacing = 12 };
+        Grid.SetColumn(panel, 1);
+        outer.Children.Add(panel);
+        TextBlock heading = Ui.Text(sections.First(x => x.tab == _tab).title, 18, true);
+        heading.Margin = new Thickness(2, 2, 0, 0);
+        panel.Children.Add(heading);
 
         if (_tab == 0)
         {
@@ -463,9 +514,20 @@ internal sealed class SettingsPopup : GlassPopup
             // Справка: коротко обо всех командах и возможностях.
             var helpList = new StackPanel { Spacing = 10 };
             helpList.Children.Add(About(dark));
-            (string, (string, string)[])[] helpSections =
+            (string, string, (string, string)[])[] helpSections =
             {
-                (L.T("Быстрый поиск"), new[]
+                ("\uE8A1", L.T("Полоса из поиска"), new[]
+                {
+                    ("w, w berlin", L.T("погода: свои города или любой другой")),
+                    ("wifi, bt", L.T("сети и устройства, подключение прямо в поиске")),
+                    ("caf, caf 45", L.T("не засыпать: выбор срока или число минут")),
+                    (L.T("сон 30, экран 10"), L.T("через сколько минут засыпать и гасить экран")),
+                    (L.T("lid"), L.T("что делать, когда закрыта крышка")),
+                    ("vol 40, br 60, mute", L.T("громкость, яркость, без звука")),
+                    ("vpn, sys, music", L.T("сеть и VPN, показатели компьютера, плеер")),
+                    ("dnd, cal, lang, tray", L.T("не беспокоить, календарь, язык ввода, скрытые значки")),
+                }),
+                ("\uE721", L.T("Быстрый поиск"), new[]
                 {
                     (L.T("Alt + Пробел"), L.T("открыть поиск: программы, файлы, папки")),
                     (L.T("f название"), L.T("искать только файлы")),
@@ -480,14 +542,14 @@ internal sealed class SettingsPopup : GlassPopup
                     (L.T("Правая кнопка"), L.T("действия: расположение, от имени администратора, свойства, путь")),
                     (L.T("заметка, плитки, не засыпать"), L.T("команды оболочки набираются словами")),
                 }),
-                (L.T("Клавиши и жесты"), new[]
+                ("\uE765", L.T("Клавиши и жесты"), new[]
                 {
                     (L.T("Win"), L.T("«Пуск» оболочки; правая кнопка по «Пуску» — системные инструменты")),
                     (L.T("Alt + Tab"), L.T("переключатель окон с миниатюрами")),
                     (L.T("Два пальца вверх по рабочему столу"), L.T("все программы; два пальца вниз — свернуть")),
                     (L.T("Перетащить окно на другое"), L.T("поменять окна местами при расстановке плитками")),
                 }),
-                (L.T("Док и полоса"), new[]
+                ("\uE75B", L.T("Док и полоса"), new[]
                 {
                     (L.T("Правая кнопка по значку"), L.T("закрепить, открепить, закрыть, завершить принудительно")),
                     (L.T("Наведение на значок"), L.T("миниатюры окон программы")),
@@ -496,16 +558,19 @@ internal sealed class SettingsPopup : GlassPopup
                     (L.T("Заметка"), L.T("новая заметка; правая кнопка — показать все заметки поверх окон")),
                 }),
             };
-            foreach (var (helpTitle, helpLines) in helpSections)
+            // Разделы раскрываются по одному: сразу видно, что где искать.
+            for (int section = 0; section < helpSections.Length; section++)
             {
-                TextBlock helpHead = Ui.Text(helpTitle, 12, true, 0.7);
-                helpHead.Margin = new Thickness(4, 2, 0, -4);
-                helpList.Children.Add(helpHead);
+                var (helpGlyph, helpTitle, helpLines) = helpSections[section];
+                int mine = section;
+                bool opened = _help == mine;
+                helpList.Children.Add(Ui.Row(helpGlyph, helpTitle, opened ? "▴" : "▾", () => { _help = opened ? -1 : mine; Build(); }));
+                if (!opened) continue;
                 var helpRows = new List<UIElement>();
                 foreach (var (helpWhat, helpHow) in helpLines)
                 {
                     var helpLine = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 7, 0, 7) };
-                    helpLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+                    helpLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
                     helpLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     TextBlock helpLeft = Ui.Text(helpWhat, 12.5, true);
                     helpLeft.TextWrapping = TextWrapping.Wrap;
@@ -518,11 +583,7 @@ internal sealed class SettingsPopup : GlassPopup
                 }
                 helpList.Children.Add(Group(helpRows.ToArray()));
             }
-            panel.Children.Add(new ScrollViewer
-            {
-                Content = helpList, MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollMode = ScrollMode.Disabled, Padding = new Thickness(0, 0, 10, 0),
-            });
+            panel.Children.Add(new ScrollList(helpList, 520, dark, exact: false));
         }
         else if (_tab == 4)
         {
@@ -540,7 +601,7 @@ internal sealed class SettingsPopup : GlassPopup
             test.Background = Ui.Press;
 
             panel.Children.Add(Group(
-                Row(L.T("Показывать заставку"), Switch(s.SaverOn, v => Change(() => s.SaverOn = v))),
+                Row(L.T("Показывать заставку"), Switch(s.SaverOn, v => Change(() => s.SaverOn = v)), L.T("Не включается, пока идёт видео или что-то открыто на весь экран")),
                 Row(L.T("Папка с фотографиями"), folder),
                 Wide(L.T("Включать через"), Ui.Seg(new[] { (L.T("1 мин"), 1), (L.T("3 мин"), 3), (L.T("5 мин"), 5), (L.T("10 мин"), 10), (L.T("15 мин"), 15), (L.T("30 мин"), 30) }, s.SaverIdleMinutes, dark, v => Change(() => s.SaverIdleMinutes = v), stretch: true))));
             panel.Children.Add(Group(
@@ -566,6 +627,7 @@ internal sealed class SettingsPopup : GlassPopup
             rows.Add(Row(L.T("Клавиша Win открывает «Пуск» оболочки"), Switch(s.WinKeyStart, v => Change(() => s.WinKeyStart = v))));
             rows.Add(Row("Мова / Language", Ui.Seg(new[] { ("Українська", "uk"), ("English", "en") }, s.Language, dark, v => Change(() => { s.Language = v; L.Apply(); }))));
             rows.Add(Row(L.T("Поиск на мониторе с курсором"), Switch(s.SpotlightAtCursor, v => Change(() => s.SpotlightAtCursor = v))));
+            rows.Add(Row(L.T("Английская раскладка в поиске"), Switch(s.SpotlightEnglish, v => Change(() => s.SpotlightEnglish = v)), L.T("Когда поиск закрывается, возвращается прежний язык")));
             rows.Add(Row(L.T("Предпросмотр файлов в поиске"), Switch(s.SpotlightPreview, v => Change(() => s.SpotlightPreview = v))));
             rows.Add(Row(L.T("Уведомления в стиле оболочки"), Switch(!ToastMode.Off, v => Change(() => ToastMode.Set(v ? "on" : "off")))));
             var toastLinks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
@@ -583,7 +645,7 @@ internal sealed class SettingsPopup : GlassPopup
             panel.Children.Add(info);
         }
 
-        Present(panel, 500, 420, (w, h) => Below(_anchor, w, h), dark);
+        Present(outer, 676, 480, (w, h) => Below(_anchor, w, h), dark);
     }
 }
 
@@ -926,8 +988,8 @@ internal sealed class SearchBox
 internal sealed class SpotlightPopup : GlassPopup
 {
     private const double Width = 680;
-    private const double WideWidth = 1010;    // ширина панели с предпросмотром
-    private const double PreviewWidth = 400;  // колонка предпросмотра
+    private double _wide = 1066;              // ширина панели с предпросмотром
+    private const double PreviewWidth = 456;  // колонка предпросмотра
     private readonly Grid _body = new();
     private readonly ScrollViewer _list = new()
     {
@@ -945,7 +1007,7 @@ internal sealed class SpotlightPopup : GlassPopup
     private readonly SearchBox _search = new(L.T("Программы, файлы, папки"));
     private readonly StackPanel _panel = new();
     private readonly Border _resultsArea = new() { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(10, 8, 10, 6) };
-    private static string _hintText => L.T("Enter: открыть    Ctrl+Enter: в папке    Shift+Enter: открыть с помощью    f файл    > команда    g, ai, yt + запрос");
+    private static string _hintText => L.T("Enter: открыть    Ctrl+Enter: в папке    f файл    > команда    w погода    wifi    g, ai, yt + запрос");
     private readonly TextBlock _hint = Ui.Text(_hintText, 13, false, 0.6);
 
     public SpotlightPopup()
@@ -975,9 +1037,32 @@ internal sealed class SpotlightPopup : GlassPopup
     {
         try
         {
+            if (item?.Pane != null)
+            {
+                string key = "pane:" + item.PaneKey;
+                if (key == _previewPath) return;
+                _previewPath = key;
+                _previewToken++;
+                Ui.Dark = Dark;
+                Pane pane = item.Pane(Dark);
+                pane.Update();
+                _pane = pane;
+                _previewHost.Child = pane.Root;
+                pane.Root.VerticalAlignment = VerticalAlignment.Top;
+                Ui.Slide(pane.Root, 18, 0, 0, 0, 0, 1, 240);
+                if (_paneTimer == null)
+                {
+                    _paneTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+                    _paneTimer.Tick += (_, _) => { if (IsOpen) _pane?.Update(); };
+                }
+                _paneTimer.Start();
+                SetPreview(true);
+                return;
+            }
             string? path = App.Settings.SpotlightPreview && item?.PreviewPath != null && FilePreview.Supports(item.PreviewPath) ? item.PreviewPath : null;
             if (path == _previewPath) return;
             _previewPath = path;
+            DropPane();
             int token = ++_previewToken;
             if (path == null) { SetPreview(false); return; }
             await Task.Delay(120); // при быстром переборе стрелками файлы не открываются зря
@@ -992,13 +1077,44 @@ internal sealed class SpotlightPopup : GlassPopup
         catch (Exception ex) { Log.Write("Поиск, предпросмотр: " + ex.Message); }
     }
 
+    private Pane? _pane;
+    private DispatcherTimer? _paneTimer;
+
+    private void DropPane()
+    {
+        _paneTimer?.Stop();
+        if (_pane != null) BluetoothList.StopScan();
+        _pane = null;
+    }
+
+    private IntPtr _layoutBefore;
+
+    /// <summary>В поиске ввод начинается с английской раскладки; прежняя вернётся, когда он закроется.</summary>
+    protected override void PickLayout()
+    {
+        SyncLayout();
+        if (!App.Settings.SpotlightEnglish) return;
+        IntPtr now = GetKeyboardLayout(0), english = LanguagePopup.Layouts().FirstOrDefault(l => (l.ToInt64() & 0x3FF) == 9);
+        if (english == IntPtr.Zero || (now.ToInt64() & 0x3FF) == 9) return;
+        _layoutBefore = now;
+        ActivateKeyboardLayout(english, 0);
+    }
+
+    protected override void OnHidden()
+    {
+        DropPane();
+        if (_layoutBefore == IntPtr.Zero) return;
+        LanguagePopup.Switch(_layoutBefore);
+        _layoutBefore = IntPtr.Zero;
+    }
+
     /// <summary>Панель плавно расширяется, список сдвигается влево, справа открывается колонка предпросмотра.</summary>
     private void SetPreview(bool on)
     {
         if (on == _previewOn && _grow == null) return;
         _previewOn = on;
         _growFrom = _width;
-        _growTo = on ? WideWidth : Width;
+        _growTo = on ? _wide : Width;
         _growStart = DateTime.Now;
         if (on) _body.MinHeight = 430;
         if (_grow == null)
@@ -1014,7 +1130,7 @@ internal sealed class SpotlightPopup : GlassPopup
         double t = Math.Clamp((DateTime.Now - _growStart).TotalMilliseconds / 220.0, 0, 1);
         double eased = 1 - Math.Pow(1 - t, 3);
         _width = _growFrom + (_growTo - _growFrom) * eased;
-        _previewColumn.Width = new GridLength(Math.Max(0, (_width - Width) / (WideWidth - Width) * PreviewWidth));
+        _previewColumn.Width = new GridLength(Math.Max(0, (_width - Width) / (_wide - Width) * PreviewWidth));
         if (t >= 1)
         {
             _grow?.Stop();
@@ -1031,6 +1147,7 @@ internal sealed class SpotlightPopup : GlassPopup
         _previewOn = false;
         _previewPath = null;
         _previewToken++;
+        DropPane();
         _width = Width;
         _previewColumn.Width = new GridLength(0);
         _previewHost.Child = null;
@@ -1059,6 +1176,7 @@ internal sealed class SpotlightPopup : GlassPopup
         }
         // Тема по тому, что сейчас на экране в месте появления панели.
         double scale = Scale;
+        _wide = Math.Max(Width + 1, Math.Min(1066, _work.Width / scale / Ui.Scale - 24));
         RECT probe = Place((int)(Width * scale), (int)(64 * scale));
         bool backgroundDark = false;
         bool dark = ThemeSampler.Resolve(App.Settings.DockTheme, probe, ref backgroundDark, App.Dock?.IsDark ?? false);
@@ -1308,7 +1426,7 @@ internal sealed class LaunchpadPopup : GlassPopup
         if (index < 0 || index >= _pages.Count || _pages[index].Children.Count > 0) return;
         Ui.Dark = _dark;
         var grid = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        for (int c = 0; c < _cols; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+        for (int c = 0; c < _cols; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         for (int r = 0; r < _rows; r++) grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(164) });
         int start = index * PageSize;
         for (int i = 0; i < PageSize && start + i < _shown.Count; i++)

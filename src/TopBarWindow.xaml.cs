@@ -204,6 +204,7 @@ public sealed partial class TopBarWindow : Window
         UpdateAvatar();
         _batterySignature = "";
         UpdateBattery();
+        UpdateNetwork();
         RenderIsland(force: true);
     }
 
@@ -267,15 +268,17 @@ public sealed partial class TopBarWindow : Window
         catch (CultureNotFoundException) { }
     }
 
-    private void UpdateNetwork()
+    private string _netSignature = "";
+
+    /// <summary>Три разных состояния: связи нет, кабель, Wi-Fi с силой сигнала.</summary>
+    private async void UpdateNetwork()
     {
-        try
-        {
-            var profile = Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile();
-            if (profile == null) { NetIcon.Opacity = 0.3; NetIcon.Glyph = "\uE701"; }
-            else { NetIcon.Opacity = 1; NetIcon.Glyph = profile.IsWlanConnectionProfile ? "\uE701" : "\uE839"; }
-        }
-        catch { NetIcon.Opacity = 0.3; }
+        await NetState.RefreshAsync();
+        string signature = NetState.Kind + "/" + NetState.Bars + "/" + _dark + "/" + NetState.Text;
+        if (signature == _netSignature) return;
+        _netSignature = signature;
+        NetHost.Content = Ui.Net(NetState.Kind, NetState.Bars, 14, _dark);
+        ToolTipService.SetToolTip(NetHost, NetState.Text);
     }
 
     private void UpdateAppName()
@@ -506,6 +509,9 @@ public sealed partial class TopBarWindow : Window
         Media.Cycle(direction);
         return true;
     }
+
+    /// <summary>Быстрое меню сразу на нужной странице (из поиска).</summary>
+    internal void OpenQuick(string page, string ssid = "") => App.QuickPopup.Toggle(Anchor(QuickButton), _dark, page, ssid);
 
     /// <summary>Окно «Города» на месте раскрытой панели.</summary>
     internal void OpenCities()

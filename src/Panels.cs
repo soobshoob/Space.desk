@@ -275,15 +275,15 @@ internal sealed class AppBar
         APPBARDATA d = Data();
         if (!_registered)
         {
-            SHAppBarMessage(ABM_NEW, ref d);
+            Taskbar.Send(ABM_NEW, ref d);
             _registered = true;
         }
         d.uEdge = edge;
         d.rc = monitor;
         if (edge == ABE_TOP) d.rc.Bottom = monitor.Top + thickness; else d.rc.Top = monitor.Bottom - thickness;
-        SHAppBarMessage(ABM_QUERYPOS, ref d);
+        Taskbar.Send(ABM_QUERYPOS, ref d);
         if (edge == ABE_TOP) d.rc.Bottom = d.rc.Top + thickness; else d.rc.Top = d.rc.Bottom - thickness;
-        SHAppBarMessage(ABM_SETPOS, ref d);
+        Taskbar.Send(ABM_SETPOS, ref d);
         return d.rc;
     }
 
@@ -291,7 +291,7 @@ internal sealed class AppBar
     {
         if (!_registered) return;
         APPBARDATA d = Data();
-        SHAppBarMessage(ABM_REMOVE, ref d);
+        Taskbar.Send(ABM_REMOVE, ref d);
         _registered = false;
     }
 }
@@ -394,6 +394,51 @@ internal static class Foreground
 /// <summary>Панель задач Windows: спрятать на время работы оболочки и вернуть обратно.</summary>
 internal static class Taskbar
 {
+    /// <summary>
+    /// Запрос о месте у края экрана. Windows передаёт его первому окну класса Shell_TrayWnd, а первым стоит наш приёмник значков:
+    /// на время запроса уступаем место настоящей панели задач, иначе он до неё не дойдёт.
+    /// </summary>
+    public static UIntPtr Send(uint message, ref APPBARDATA data)
+    {
+        bool stepped = TrayHost.StepAside();
+        try { return SHAppBarMessage(message, ref data); }
+        finally { if (stepped) TrayHost.StepBack(); }
+    }
+
+    private delegate void WinEventProc(IntPtr hook, uint what, IntPtr hwnd, int item, int child, uint thread, uint time);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr module, WinEventProc proc, uint pid, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    private static WinEventProc? _onShow;
+    private static IntPtr _hook;
+    private static uint _hookPid;
+    private static DateTime _loggedAt = DateTime.MinValue;
+
+    /// <summary>
+    /// Проводник сам показывает спрятанную панель, когда курсор касается края экрана (особенно на втором мониторе).
+    /// Узнаём об этом сразу и прячем её обратно, не дожидаясь очередной проверки.
+    /// </summary>
+    private static void WatchShow(IntPtr tray)
+    {
+        GetWindowThreadProcessId(tray, out uint pid);
+        if (pid == _hookPid && _hook != IntPtr.Zero) return;
+        if (_hook != IntPtr.Zero) UnhookWinEvent(_hook);
+        _hookPid = pid;
+        _onShow ??= (_, _, hwnd, item, _, _, _) =>
+        {
+            if (item != 0 || !App.Settings.HideTaskbar || Peeking || ClassOf(hwnd) is not ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd") || hwnd == TrayHost.OwnTray) return;
+            ShowWindowAsync(hwnd, SW_HIDE);
+        };
+        _hook = SetWinEventHook(0x8002 /* EVENT_OBJECT_SHOW */, 0x8002, IntPtr.Zero, _onShow, pid, 0, 0);
+    }
+
+    private static List<IntPtr> Seconds()
+    {
+        var list = new List<IntPtr>();
+        IntPtr second = IntPtr.Zero;
+        while ((second = FindWindowEx(IntPtr.Zero, second, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) list.Add(second);
+        return list;
+    }
+
     public static void Hide()
     {
         IntPtr tray = TrayHost.RealTray();
@@ -402,9 +447,9 @@ internal static class Taskbar
         if (!s.TaskbarHiddenByUs)
         {
             var d = new APPBARDATA { cbSize = (uint)Marshal.SizeOf<APPBARDATA>(), hWnd = tray };
-            s.TaskbarPrevState = (int)(uint)SHAppBarMessage(ABM_GETSTATE, ref d);
+            s.TaskbarPrevState = (int)(uint)Taskbar.Send(ABM_GETSTATE, ref d);
             d.lParam = new IntPtr(1); // ABS_AUTOHIDE: панель перестаёт занимать место
-            SHAppBarMessage(ABM_SETSTATE, ref d);
+            Taskbar.Send(ABM_SETSTATE, ref d);
             s.TaskbarHiddenByUs = true;
             s.Save();
         }
@@ -419,7 +464,7 @@ internal static class Taskbar
         if (s.TaskbarHiddenByUs)
         {
             var d = new APPBARDATA { cbSize = (uint)Marshal.SizeOf<APPBARDATA>(), hWnd = tray, lParam = new IntPtr(s.TaskbarPrevState) };
-            SHAppBarMessage(ABM_SETSTATE, ref d);
+            Taskbar.Send(ABM_SETSTATE, ref d);
             s.TaskbarHiddenByUs = false;
             s.Save();
             ShowAll(true);
@@ -437,7 +482,7 @@ internal static class Taskbar
         if (tray == IntPtr.Zero) return;
         // Пока панель показана, возвращаем ей обычное состояние; потом снова прячем.
         var d = new APPBARDATA { cbSize = (uint)Marshal.SizeOf<APPBARDATA>(), hWnd = tray, lParam = new IntPtr(Peeking ? App.Settings.TaskbarPrevState : 1) };
-        SHAppBarMessage(ABM_SETSTATE, ref d);
+        Taskbar.Send(ABM_SETSTATE, ref d);
         ShowAll(Peeking);
     }
 
@@ -446,7 +491,12 @@ internal static class Taskbar
     {
         if (!App.Settings.HideTaskbar || Peeking) return;
         IntPtr tray = TrayHost.RealTray();
-        if (tray != IntPtr.Zero && IsWindowVisible(tray)) ShowAll(false);
+        if (tray == IntPtr.Zero) return;
+        WatchShow(tray);
+        bool second = Seconds().Any(IsWindowVisible);
+        if (!second && !IsWindowVisible(tray)) return;
+        ShowAll(false);
+        if (second && (DateTime.Now - _loggedAt).TotalMinutes > 10) { _loggedAt = DateTime.Now; Log.Write("Панель задач на другом мониторе была видна — спрятана"); }
     }
 
     private static void ShowAll(bool show)
@@ -454,9 +504,7 @@ internal static class Taskbar
         int cmd = show ? SW_SHOWNOACTIVATE : SW_HIDE;
         IntPtr tray = TrayHost.RealTray();
         if (tray != IntPtr.Zero) ShowWindowAsync(tray, cmd);
-        IntPtr second = IntPtr.Zero;
-        while ((second = FindWindowEx(IntPtr.Zero, second, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
-            ShowWindowAsync(second, cmd);
+        foreach (IntPtr second in Seconds()) ShowWindowAsync(second, cmd);
     }
 }
 

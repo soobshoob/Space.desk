@@ -31,7 +31,10 @@ internal static class Vpn
     private static bool _reading;
 
     private static string Tailscale => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscale.exe");
-    private static readonly Regex Known = new("VPN|WireGuard|Wintun|OpenVPN|TAP-Windows|AnyConnect|Fortinet|GlobalProtect|Nord|Proton|ZeroTier|Cisco Secure|Juniper|Pulse", RegexOptions.IgnoreCase);
+    // Служебные слои поверх адаптера (захват пакетов, фильтры) Windows тоже считает адаптерами.
+    private static string NetBird => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetBird", "netbird.exe");
+    private static readonly Regex Filter = new("npcap|npf|wfp|qos packet|filter|native mac|packet driver|-0000$", RegexOptions.IgnoreCase);
+    private static readonly Regex Known = new("^wt\\d|NetBird|VPN|WireGuard|Wintun|OpenVPN|TAP-Windows|AnyConnect|Fortinet|GlobalProtect|Nord|Proton|ZeroTier|Cisco Secure|Juniper|Pulse", RegexOptions.IgnoreCase);
 
     public static async Task RefreshAsync(bool force = false)
     {
@@ -73,8 +76,9 @@ internal static class Vpn
             catch { on = up.Any(n => n.Name.Contains("Tailscale", StringComparison.OrdinalIgnoreCase) && n.GetIPProperties().UnicastAddresses.Any(a => a.Address.ToString().StartsWith("100."))); }
             list.Add(new VpnItem("Tailscale", "Tailscale", on, true));
         }
+        if (File.Exists(NetBird)) list.Add(new VpnItem("NetBird", "NetBird", up.Any(n => Regex.IsMatch(n.Name, "^wt\\d+$")), true));
         foreach (NetworkInterface n in up)
-            if (!names.Contains(n.Name) && !(n.Name + n.Description).Contains("Tailscale", StringComparison.OrdinalIgnoreCase) && Known.IsMatch(n.Name + " " + n.Description))
+            if (!(File.Exists(NetBird) && Regex.IsMatch(n.Name, "^wt\\d+$")) && !names.Contains(n.Name) && !Filter.IsMatch(n.Name + " " + n.Description) && !(n.Name + n.Description).Contains("Tailscale", StringComparison.OrdinalIgnoreCase) && Known.IsMatch(n.Name + " " + n.Description))
                 list.Add(new VpnItem(n.Name, n.Description, true, false));
         return list;
     }
@@ -100,6 +104,7 @@ internal static class Vpn
             string name = "\"" + item.Name.Replace("\"", "") + "\"";
             code = (await Task.Run(() => item.Kind == "Tailscale"
                 ? Run(Tailscale, item.On ? "down" : "up --timeout=20s", 25000)
+                : item.Kind == "NetBird" ? Run(NetBird, item.On ? "down" : "up", 25000)
                 : Run(Path.Combine(Environment.SystemDirectory, "rasdial.exe"), item.On ? name + " /disconnect" : name, 45000))).code;
             Log.Write($"VPN ({item.Kind}): {(item.On ? "отключение" : "подключение")}, код {code}");
             if (code != 0 && !item.On)
@@ -150,8 +155,9 @@ internal sealed class NetworkPage
         _up.Child = Speed(L.T("Отдача"), "↑  ", SystemInfo.UpRate, SystemInfo.UpLine);
 
         // Кнопки пересоздаём, только когда что-то изменилось: иначе нажатие могло бы прийтись на исчезнувшую кнопку.
-        string address = Address();
-        string shape = Wireless.WifiOn + "/" + Wireless.Ssid + "/" + address + "/" + Vpn.Version;
+        _ = NetState.RefreshAsync();
+        string address = NetState.Kind == NetState.Link.Cable ? L.T("кабель") + ", " + NetState.Address : NetState.Address;
+        string shape = Wireless.WifiOn + "/" + NetState.Ssid + "/" + address + "/" + Vpn.Version;
         if (shape == _shape) return;
         _shape = shape;
         _wifi.Child = Wifi(address);
@@ -167,24 +173,6 @@ internal sealed class NetworkPage
         box.Children.Add(SystemPage.Chart(line.Select(v => v < 0 ? -1 : 89 * v / top).ToArray(), _dark));
         box.Children.Add(SystemPage.Small(L.T("максимум за минуту ") + SystemInfo.Rate(Math.Max(0, line.Max()))));
         return box;
-    }
-
-    /// <summary>Адрес в местной сети: у подключения, через которое идёт интернет.</summary>
-    private static string Address()
-    {
-        try
-        {
-            foreach (NetworkInterface n in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType is not (NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet)) continue;
-                IPInterfaceProperties p = n.GetIPProperties();
-                if (!p.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && g.Address.ToString() != "0.0.0.0")) continue;
-                string ip = p.UnicastAddresses.FirstOrDefault(a => a.Address.AddressFamily == AddressFamily.InterNetwork)?.Address.ToString() ?? "";
-                if (ip.Length > 0) return (n.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? L.T("кабель") + ", " : "") + ip;
-            }
-        }
-        catch { }
-        return "";
     }
 
     private static Grid Bar(UIElement left, params UIElement[] buttons)
@@ -204,11 +192,11 @@ internal sealed class NetworkPage
     {
         bool on = Wireless.WifiOn == true;
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        TextBlock name = Ui.Text("Wi-Fi" + (Wireless.Ssid.Length > 0 ? ": " + Wireless.Ssid : Wireless.WifiOn == null ? "" : on ? "" : ": " + L.T("выключен")), 13, true);
+        TextBlock name = Ui.Text("Wi-Fi" + (NetState.Ssid.Length > 0 ? ": " + NetState.Ssid : Wireless.WifiOn == null ? "" : on ? "" : ": " + L.T("выключен")), 13, true);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         text.Children.Add(name);
         text.Children.Add(SystemPage.Small(address.Length > 0 ? address : L.T("нет подключения")));
-        Button nets = Ui.Pill(L.T("Сети"), false, _dark, () => Launcher.Open("ms-availablenetworks:"), 28);
+        Button nets = Ui.Pill(L.T("Сети"), false, _dark, () => App.TopBar?.OpenQuick("wifi"), 28);
         Button settings = Ui.Pill(L.T("Настройки"), false, _dark, () => Launcher.Open("ms-settings:network-status"), 28);
         if (Wireless.WifiOn == null) return Bar(text, settings);
         Button toggle = Ui.Pill(on ? L.T("Выключить") : L.T("Включить"), false, _dark, async () =>
@@ -242,7 +230,7 @@ internal sealed class NetworkPage
             rows.Children.Add(Bar(text, Ui.Pill(label, item.On, _dark, () => { _ = Vpn.SwitchAsync(item); Update(); }, 25)));
         }
         if (Vpn.Items.Count == 0) rows.Children.Add(SystemPage.Small(L.T("Подключений нет. Добавьте VPN в Windows, и здесь появится кнопка.")));
-        box.Children.Add(new ScrollViewer { Content = rows, Height = 58, IsTabStop = false });
+        box.Children.Add(new ScrollList(rows, 58, _dark));
         return box;
     }
 }

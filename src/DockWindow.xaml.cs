@@ -44,6 +44,7 @@ public sealed partial class DockWindow : Window
     private int _currentTop;
     private int _targetTop;
     private int _width, _height;
+    private int _workBottom;  // до какой высоты доступны окна, когда у дока своя полоса
     private bool _dark;
     private bool _wantShown = true;
     private bool _menuOpen;
@@ -132,8 +133,18 @@ public sealed partial class DockWindow : Window
         _shown = new RECT { Left = left, Top = top, Right = left + _width, Bottom = top + _height };
         _hiddenTop = _monitor.Bottom + 2;
 
-        if (App.Settings.DockMode == "reserve") _appBar.Reserve(ABE_BOTTOM, _monitor, _height + 2 * margin);
-        else _appBar.Remove();
+        if (App.Settings.DockMode == "reserve")
+        {
+            _appBar.Reserve(ABE_BOTTOM, _monitor, _height + 2 * margin);
+            int bottom = InfoOf(_current).rcWork.Bottom;
+            if (bottom != _workBottom)
+            {
+                _workBottom = bottom;
+                Tiler.RefitAll();
+                Log.Write($"Док: своя полоса {_height + 2 * margin}, окнам доступно до {bottom} из {_monitor.Bottom}");
+            }
+        }
+        else { _appBar.Remove(); _workBottom = 0; }
 
         if (!_placed)
         {
@@ -160,6 +171,7 @@ public sealed partial class DockWindow : Window
             }
             Foreground.Update(_monitor);
             if (_tick % 5 == 0) RefreshApps(force: false);
+            if (_tick % 5 == 2 && App.Settings.DockMode == "reserve") Tiler.FitAbove(_current);
 
             bool show = DecideShown();
             if (show != _wantShown)

@@ -112,6 +112,31 @@ internal static class Ui
 
     public static FontIcon Icon(string glyph, double size = 16) => new() { Glyph = glyph, FontSize = size };
 
+    /// <summary>Wi-Fi: дуги по силе сигнала (1…4), остальные бледные.</summary>
+    public static Grid Wifi(int bars, double size, bool dark)
+    {
+        var grid = new Grid { VerticalAlignment = VerticalAlignment.Center, Width = size, Height = size };
+        FontIcon all = Icon("\uE701", size), part = Icon(bars <= 1 ? "\uE872" : bars == 2 ? "\uE873" : bars == 3 ? "\uE874" : "\uE701", size);
+        all.Opacity = 0.28;
+        all.Foreground = part.Foreground = Ink(dark);
+        grid.Children.Add(all);
+        grid.Children.Add(part);
+        return grid;
+    }
+
+    /// <summary>Значок сети: кабель, Wi-Fi с силой сигнала или перечёркнутый — связи нет.</summary>
+    public static FrameworkElement Net(NetState.Link kind, int bars, double size, bool dark)
+    {
+        if (kind == NetState.Link.Cable) return Icon("\uE839", size);
+        if (kind == NetState.Link.Wifi) return Wifi(bars, size, dark);
+        var grid = new Grid { VerticalAlignment = VerticalAlignment.Center, Width = size, Height = size };
+        FontIcon faint = Icon("\uE701", size);
+        faint.Opacity = 0.45;
+        grid.Children.Add(faint);
+        grid.Children.Add(new Line { X1 = 1, Y1 = 1, X2 = size - 1, Y2 = size - 1, Stroke = Ink(dark), StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+        return grid;
+    }
+
     public static Button Flat(object content, Action click, double radius = 12, double padH = 10, double padV = 6)
     {
         var button = new Button
@@ -290,7 +315,13 @@ internal static class Ui
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var image = new Image { Width = 28, Height = 28 };
-        grid.Children.Add(image);
+        if (result.Glyph.Length > 0)
+        {
+            FontIcon icon = Icon(result.Glyph, 18);
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            grid.Children.Add(icon);
+        }
+        else grid.Children.Add(image);
         TextBlock name = Text(result.Name, 15);
         name.MaxWidth = nameMax;
         Grid.SetColumn(name, 1);

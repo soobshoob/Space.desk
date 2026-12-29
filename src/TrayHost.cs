@@ -180,6 +180,22 @@ internal static class TrayHost
         if (msg != 0) SendNotifyMessageW(new IntPtr(0xFFFF), msg, IntPtr.Zero, IntPtr.Zero);
     }
 
+    public static IntPtr OwnTray => _tray;
+
+    /// <summary>Опускает приёмник ниже настоящей панели задач. false — приёмника нет, уступать нечего.</summary>
+    public static bool StepAside()
+    {
+        if (_tray == IntPtr.Zero) return false;
+        IntPtr real = RealTray();
+        if (real == IntPtr.Zero) return false;
+        const uint Keep = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE;
+        Native.SetWindowPos(_tray, new IntPtr(1) /* вниз */, 0, 0, 0, 0, Keep);
+        if (Native.FindWindow("Shell_TrayWnd", null) == _tray) Native.SetWindowPos(real, new IntPtr(-1), 0, 0, 0, 0, Keep);
+        return true;
+    }
+
+    public static void StepBack() => Raise();
+
     private static void Raise()
     {
         IntPtr real = RealTray();
