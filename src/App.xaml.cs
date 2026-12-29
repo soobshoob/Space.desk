@@ -82,6 +82,7 @@ public partial class App : Application
         if (cmd.Contains("--restore"))
         {
             Taskbar.Restore();
+            Sounds.Restore();
             Exit();
             return;
         }
@@ -139,6 +140,7 @@ public partial class App : Application
         Alive.Start();
         Sensors.Start();
         AppIcon.Apply();
+        Sounds.Start();
 
         // Обои по времени суток: проверяем раз в минуту
         // Окна оболочки нельзя сворачивать: если их свернула другая программа («свернуть все окна»,

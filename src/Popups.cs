@@ -240,6 +240,22 @@ internal sealed class SettingsPopup : GlassPopup
 {
     private RECT _anchor;
     private int _tab, _help;
+    private string _soundProblem = "";
+
+    /// <summary>После окна выбора файла: оно закрывает параметры, поэтому открываем их снова на том же разделе.</summary>
+    private void ShowSounds(string problem)
+    {
+        _soundProblem = problem;
+        OpenAt(6);
+    }
+
+    public void OpenAt(int tab)
+    {
+        _tab = tab;
+        if (IsOpen) Build(); else App.TopBar?.DebugOpen("settings");
+    }
+
+    protected override void OnHidden() => _soundProblem = "";
 
     public void Toggle(RECT anchor, bool dark)
     {
@@ -365,7 +381,7 @@ internal sealed class SettingsPopup : GlassPopup
         // Слева разделы со значками, справа — выбранный раздел.
         (string glyph, string title, int tab)[] sections =
         {
-            ("\uE790", L.T("Вид"), 0), ("\uE8A1", L.T("Полоса"), 1), ("\uE7C4", L.T("Окна и док"), 2), ("\uE91B", L.T("Заставка"), 4), ("\uE770", L.T("Система"), 3), ("\uE897", L.T("Справка"), 5),
+            ("\uE790", L.T("Вид"), 0), ("\uE8A1", L.T("Полоса"), 1), ("\uE7C4", L.T("Окна и док"), 2), ("\uE91B", L.T("Заставка"), 4), ("\uE767", L.T("Звуки"), 6), ("\uE770", L.T("Система"), 3), ("\uE897", L.T("Справка"), 5),
         };
         var outer = new Grid { Padding = new Thickness(12, 14, 16, 16), ColumnSpacing = 16 };
         outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(148 * Ui.Scale) });
@@ -585,6 +601,7 @@ internal sealed class SettingsPopup : GlassPopup
             }
             panel.Children.Add(new ScrollList(helpList, 520, dark, exact: false));
         }
+        else if (_tab == 6) panel.Children.Add(Sounds.Page(dark, Build, ShowSounds, _soundProblem));
         else if (_tab == 4)
         {
             TextBlock folderLabel = Ui.Text(s.SaverFolder.Length == 0 ? L.T("Выбрать…") : System.IO.Path.GetFileName(s.SaverFolder.TrimEnd('\\')), 12.5, false, s.SaverFolder.Length == 0 ? 0.7 : 1);

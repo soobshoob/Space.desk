@@ -38,6 +38,7 @@ Click your picture at the left end of the top bar and choose the shell settings.
 | Tab | What to set there |
 | --- | --- |
 | Look | Transparency, text and icon size, light or dark theme, the program icon in colour or black and white, wallpapers for day and night |
+| Sounds | Ten sound sets for notifications and the whole system, your own folder or a file for each event |
 | Bar | What the bar shows, clock format, city for the weather |
 | Windows | When the dock hides, on which monitors it is shown, window tiling and the gap |
 | Screensaver | Picture folder, delay, motion, lock afterwards |
@@ -87,7 +88,7 @@ Source available: the code is open to read and change, selling is not allowed. F
 - [LICENSE.uk.md](LICENSE.uk.md) (Ukrainian)
 - [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt): parts made by other people, under their own licenses
 
-The tray icon host is adapted from [ManagedShell](https://github.com/cairoshell/ManagedShell) (Apache 2.0) and the transparent window from [WinUIEx](https://github.com/dotMorten/WinUIEx) (MIT). City names near you come from [GeoNames](https://www.geonames.org/) (CC BY 4.0) and are looked up offline. Weather comes from [Open-Meteo](https://open-meteo.com/); its free service is meant for non-commercial use.
+The tray icon host is adapted from [ManagedShell](https://github.com/cairoshell/ManagedShell) (Apache 2.0) and the transparent window from [WinUIEx](https://github.com/dotMorten/WinUIEx) (MIT). City names near you come from [GeoNames](https://www.geonames.org/) (CC BY 4.0) and are looked up offline. The sound sets "Ubuntu" ([Yaru](https://github.com/ubuntu/yaru), Mads Rosendahl) and "[KDE Ocean](https://invent.kde.org/plasma/ocean-sound-theme)" (Guilherme Marçal Silva) are CC BY-SA 4.0. Weather comes from [Open-Meteo](https://open-meteo.com/); its free service is meant for non-commercial use.
 
 ## The Space family / Родина Space
 

@@ -50,6 +50,9 @@ public sealed class Settings
     public string DockScreens { get; set; } = "primary";   // primary | cursor | all
     public bool SpotlightEnglish { get; set; } = true;      // в быстром поиске сразу английская раскладка
     public bool SpotlightAtCursor { get; set; } = true;
+    public string SoundSet { get; set; } = "";         // пусто — звуки Windows, silent — тишина, my:имя — набор пользователя, иначе готовый набор
+    public System.Collections.Generic.Dictionary<string, string> SoundOwn { get; set; } = new();      // событие → свой файл; пусто — без звука
+    public System.Collections.Generic.Dictionary<string, string?> SoundBackup { get; set; } = new();  // что было в Windows до оболочки
     public string ProgramIcon { get; set; } = "color"; // значок самой программы: color | mono
     public string ToastMode { get; set; } = "on";     // on — показывать, dnd — не беспокоить, off — выключены
     public DateTime? ToastUntil { get; set; }         // когда вернуть on; null — без срока

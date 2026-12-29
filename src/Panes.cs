@@ -480,6 +480,7 @@ internal static class BarCommands
             case "volume":
                 if (number is int volume) rows.Add(Row("\uE767", L.T("Громкость ") + Math.Clamp(volume, 0, 100) + " %", L.T("Команда"), () => { Audio.Muted = false; Audio.Volume = volume; }, id, Panes.Music));
                 rows.Add(Row("\uE74F", L.T("Включить или выключить звук"), L.T("Команда"), () => Audio.Muted = !Audio.Muted, id, Panes.Music));
+                if (number == null) rows.Add(Row("\uEA8F", L.T("Звуки уведомлений и системы"), L.T("Параметры Space.desk"), () => App.SettingsPopup.OpenAt(6)));
                 if (number == null) foreach (int v in new[] { 25, 50, 75 }) rows.Add(Row("\uE767", L.T("Громкость ") + v + " %", L.T("или число: vol 40"), () => { Audio.Muted = false; Audio.Volume = v; }, id, Panes.Music));
                 break;
             case "light":

@@ -71,8 +71,12 @@ internal static class Toasts
 
     public static void OpenSettings() => Launcher.Open(_denied ? "ms-settings:privacy-notifications" : "ms-settings:notifications");
 
-    public static void Example() => Show(new ToastData(0, "", "Space.desk", L.T("Пример уведомления"),
+    public static void Example()
+    {
+        Sounds.Play("notify");
+        Show(new ToastData(0, "", "Space.desk", L.T("Пример уведомления"),
         L.T("Смахните в любую сторону, чтобы убрать, или нажмите, чтобы открыть программу."), DateTime.Now, () => { }));
+    }
 
     // ---------- получение ----------
 
@@ -552,6 +556,7 @@ internal static class ToastMode
             : DateTime.Now.AddMinutes(minutes);
         s.Save();
         Log.Write("Уведомления: режим " + mode + (s.ToastUntil is DateTime until ? " до " + until.ToString("dd.MM HH:mm") : ""));
+        Sounds.Start(); // в режиме «не беспокоить» молчит и звук
         if (wasOff && mode != "off") Toasts.Forgive();
         if (mode == "off") _missed.Clear();
         if (mode != "on") Toasts.ClearAll();

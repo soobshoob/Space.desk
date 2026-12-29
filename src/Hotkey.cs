@@ -439,6 +439,9 @@ internal static class DevTools
                 App.DebugType(arg);
                 await Task.Delay(900);
                 break;
+            case "sounds": // отладка: папка со звуками как свой набор
+                Log.Write("Звуки из папки: " + (await Sounds.ImportAsync(arg) is { Length: > 0 } problem ? problem : "готово"));
+                break;
             case "wait":
                 await Task.Delay(int.TryParse(arg, out int ms) ? ms : 500);
                 break;

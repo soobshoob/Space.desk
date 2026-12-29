@@ -38,6 +38,7 @@ Space.desk не замінює Провідник і не змінює сист�
 | Вкладка | Що там налаштувати |
 | --- | --- |
 | Вигляд | Прозорість, розмір тексту й значків, світла чи темна тема, кольоровий або чорно-білий значок програми, шпалери для дня й ночі |
+| Звуки | Десять наборів звуків для сповіщень і всієї системи, своя папка або свій файл для кожної події |
 | Смуга | Що показує смуга, формат годинника, місто для погоди |
 | Вікна | Коли ховається док, на яких моніторах він є, розстановка вікон плитками та проміжок |
 | Заставка | Тека з фотографіями, затримка, рух, блокування після неї |
@@ -87,7 +88,7 @@ update-installed.cmd   зібрати й оновити встановлену �
 - [LICENSE.md](LICENSE.md) (англійською, основний текст)
 - [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt): частини, які зробили інші люди, під їхніми ліцензіями
 
-Приймач значків трея перероблено з [ManagedShell](https://github.com/cairoshell/ManagedShell) (Apache 2.0), прозоре вікно — з [WinUIEx](https://github.com/dotMorten/WinUIEx) (MIT). Назву найближчого міста програма бере зі списку [GeoNames](https://www.geonames.org/) (CC BY 4.0) без інтернету. Погоду надає [Open-Meteo](https://open-meteo.com/); його безкоштовний сервіс призначений для некомерційного використання.
+Приймач значків трея перероблено з [ManagedShell](https://github.com/cairoshell/ManagedShell) (Apache 2.0), прозоре вікно — з [WinUIEx](https://github.com/dotMorten/WinUIEx) (MIT). Назву найближчого міста програма бере зі списку [GeoNames](https://www.geonames.org/) (CC BY 4.0) без інтернету. Набори звуків «Ubuntu» ([Yaru](https://github.com/ubuntu/yaru), Mads Rosendahl) та «[KDE Ocean](https://invent.kde.org/plasma/ocean-sound-theme)» (Guilherme Marçal Silva) — CC BY-SA 4.0. Погоду надає [Open-Meteo](https://open-meteo.com/); його безкоштовний сервіс призначений для некомерційного використання.
 
 ## The Space family / Родина Space
 
