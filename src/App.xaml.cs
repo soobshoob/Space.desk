@@ -43,6 +43,9 @@ public partial class App : Application
     private static SystemMenuPopup? _systemMenu;
     internal static SystemMenuPopup SystemMenu => _systemMenu ??= new();
     internal static bool SystemMenuOpen => _systemMenu?.IsOpen == true;
+    private static MenuPopup? _menu;
+    internal static MenuPopup Menu => _menu ??= new();
+    internal static bool MenuOpen => _menu?.IsOpen == true;
     private static AltTabPopup? _altTab;
     internal static AltTabPopup AltTab => _altTab ??= new();
     private static PreviewPopup? _preview;
@@ -243,6 +246,7 @@ public partial class App : Application
         if (_caffeine != null) yield return ("caffeine", _caffeine);
         if (_toastMenu != null) yield return ("toasts", _toastMenu);
         if (_cities != null) yield return ("cities", _cities);
+        if (_menu != null) yield return ("menu", _menu);
         if (_settings != null) yield return ("settings", _settings);
         if (_ai != null) yield return ("ai", _ai);
         if (_start != null) yield return ("start", _start);

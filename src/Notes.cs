@@ -465,13 +465,18 @@ internal sealed class NoteWindow : Window
             open.IsTabStop = false;
             open.HorizontalAlignment = HorizontalAlignment.Left;
             open.MaxWidth = 380;
-            ToolTipService.SetToolTip(open, link + "\n" + L.T("Правая кнопка: убрать ярлык"));
+            ToolTipService.SetToolTip(open, link);
             open.RightTapped += (_, e) =>
             {
                 e.Handled = true;
-                Data.Links.Remove(link);
-                BuildFooter();
-                Notes.SaveSoon();
+                Menu.Show(Menu.Cursor(), App.TopBar?.IsDark ?? true, new MenuHeader(System.IO.Path.GetFileName(link), "", link), new List<MenuEntry>
+                {
+                    new("\uE8E5", L.T("Открыть"), () => Launcher.Open(link)),
+                    new("\uE838", L.T("Открыть расположение"), () => Launcher.Reveal(link)),
+                    new("\uE8C8", L.T("Копировать путь"), () => Launcher.CopyText(link)),
+                    MenuEntry.Rule,
+                    new("\uE711", L.T("Убрать ярлык из заметки"), () => { Data.Links.Remove(link); BuildFooter(); Notes.SaveSoon(); }),
+                });
             };
             _ = Ui.LoadIconAsync(image, link, 32);
             _footer.Children.Add(open);

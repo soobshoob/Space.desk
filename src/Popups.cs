@@ -1453,13 +1453,30 @@ internal sealed class LaunchpadPopup : GlassPopup
         for (int i = 0; i < PageSize && start + i < _shown.Count; i++)
         {
             AppEntry app = _shown[start + i];
-            Button tile = Ui.AppTile(app.Name, app.Parsing, 88, 156, () => { HidePopup(); Apps.Launch(app); }, null,
-                () => StartPins.Find(app) != null ? L.T("Открепить") : L.T("Закрепить в «Пуске»"),
-                () =>
+            Button tile = Ui.AppTile(app.Name, app.Parsing, 88, 156, () => { HidePopup(); Apps.Launch(app); }, null, e =>
+            {
+                bool pinned = StartPins.Find(app) != null;
+                string? place = Apps.LocationOf(app);
+                var items = new List<MenuEntry>
                 {
-                    if (StartPins.Find(app) is { } pin) { StartPins.Remove(pin); Osd.Note(app.Name, L.T("откреплено")); }
-                    else Osd.Note(app.Name, StartPins.AddApp(app) ? L.T("закреплено") : L.T("уже закреплено"));
-                });
+                    new("\uE8E5", L.T("Открыть"), () => { HidePopup(); Apps.Launch(app); }),
+                    new("\uE7EF", L.T("Запуск от имени администратора"), () => { HidePopup(); Launcher.OpenAsAdmin(app.Parsing); }),
+                    MenuEntry.Rule,
+                    new(pinned ? "\uE77A" : "\uE718", pinned ? L.T("Открепить от «Пуска»") : L.T("Закрепить в «Пуске»"), () =>
+                    {
+                        if (StartPins.Find(app) is { } pin) { StartPins.Remove(pin); Osd.Note(app.Name, L.T("откреплено")); }
+                        else Osd.Note(app.Name, StartPins.AddApp(app) ? L.T("закреплено") : L.T("уже закреплено"));
+                    }),
+                };
+                if (place != null)
+                {
+                    items.Add(MenuEntry.Rule);
+                    items.Add(new("\uE838", L.T("Открыть расположение"), () => { HidePopup(); Launcher.Reveal(place); }));
+                    items.Add(new("\uE8C8", L.T("Копировать путь"), () => Launcher.CopyText(place)));
+                    items.Add(new("\uE946", L.T("Свойства"), () => { HidePopup(); Launcher.Properties(place); }));
+                }
+                MenuInside(e, new MenuHeader(app.Name, pinned ? L.T("закреплено") : "", app.Parsing), items);
+            });
             tile.HorizontalAlignment = HorizontalAlignment.Center;
             Grid.SetColumn(tile, i % _cols);
             Grid.SetRow(tile, i / _cols);
@@ -1534,15 +1551,24 @@ internal sealed class StartPopup : GlassPopup
             foreach (PinnedApp app in pinned)
             {
                 Button? tile = null;
-                tile = Ui.AppTile(app.Name, app.Icon, 40, 78, () => { HidePopup(); Launcher.OpenLaunchString(app.Launch); },
-                    null, () => L.T("Открепить"), () =>
+                tile = Ui.AppTile(app.Name, app.Icon, 40, 78, () => { HidePopup(); Launcher.OpenLaunchString(app.Launch); }, null, e =>
+                {
+                    bool file = File.Exists(app.Launch);
+                    var items = new List<MenuEntry> { new("\uE8E5", L.T("Открыть"), () => { HidePopup(); Launcher.OpenLaunchString(app.Launch); }) };
+                    if (file) items.Add(new("\uE7EF", L.T("Запуск от имени администратора"), () => { HidePopup(); Launcher.OpenAsAdmin(app.Launch); }));
+                    if (file) items.Add(new("\uE838", L.T("Открыть расположение"), () => { HidePopup(); Launcher.Reveal(app.Launch); }));
+                    items.Add(MenuEntry.Rule);
+                    items.Add(new("\uE75B", L.T("Показывать в доке"), () => { app.StartOnly = !app.StartOnly; App.Settings.Save(); App.ReloadDocks(); }) { Checked = !app.StartOnly });
+                    items.Add(new("\uE77A", L.T("Открепить от «Пуска»"), () =>
                     {
                         App.Settings.Pinned.RemoveAll(p => p.Key == app.Key);
                         App.Settings.Save();
                         if (tile != null) grid.Children.Remove(tile);
                         App.ReloadDocks();
                         Log.Write("Пуск: откреплено — " + app.Name);
-                    });
+                    }));
+                    MenuInside(e, new MenuHeader(app.Name, "", app.Icon), items);
+                });
                 grid.Children.Add(tile);
             }
             _home.Children.Add(grid);

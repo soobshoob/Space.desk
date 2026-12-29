@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -81,10 +82,54 @@ internal class GlassPopup : Window
         IsOpen = false;
         _hiddenAt = DateTime.Now;
         AppWindow.Hide();
+        CloseMenuInside();
         OnHidden();
     }
 
     protected virtual void OnHidden() { }
+
+    private Grid? _menuLayer;
+
+    protected void CloseMenuInside()
+    {
+        if (_menuLayer != null) _outer.Children.Remove(_menuLayer);
+        _menuLayer = null;
+    }
+
+    /// <summary>Контекстное меню поверх самой панели, у курсора: отдельное окно закрыло бы панель, из которой его открыли.</summary>
+    protected void MenuInside(Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e, MenuHeader? header, List<MenuEntry> items)
+    {
+        e.Handled = true;
+        CloseMenuInside();
+        Windows.Foundation.Point at = e.GetPosition(_outer);
+        double width = Menu.Width * Ui.Scale;
+        double room = Math.Max(120, _outer.ActualHeight - 16);
+        var card = new Border
+        {
+            Width = width, CornerRadius = new CornerRadius(16),
+            Background = new SolidColorBrush(Dark ? Color.FromArgb(0xFF, 0x26, 0x27, 0x2B) : Color.FromArgb(0xFF, 0xFA, 0xFA, 0xFB)),
+            BorderBrush = Ui.Line, BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Translation = new System.Numerics.Vector3(0, 0, 32), Shadow = new ThemeShadow(),
+        };
+        // В невысокой панели меню обходится без шапки, а если и так не помещается — прокручивается.
+        double height = 0;
+        foreach (MenuHeader? head in header != null ? new[] { header, null } : new MenuHeader?[] { null })
+        {
+            card.Child = new ScrollViewer { Content = Menu.Build(head, items, Dark, CloseMenuInside, false), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollMode = ScrollMode.Auto, IsTabStop = false };
+            card.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+            height = card.DesiredSize.Height;
+            if (height <= room) break;
+        }
+        if (height > room) { card.MaxHeight = room; height = room; }
+        card.Margin = new Thickness(Math.Clamp(at.X, 8, Math.Max(8, _outer.ActualWidth - width - 8)), Math.Clamp(at.Y, 8, Math.Max(8, _outer.ActualHeight - height - 8)), 0, 0);
+        var layer = new Grid { Background = Ui.Clear };
+        layer.PointerPressed += (_, a) => { if (ReferenceEquals(a.OriginalSource, layer)) { a.Handled = true; CloseMenuInside(); } };
+        layer.RightTapped += (_, a) => { if (ReferenceEquals(a.OriginalSource, layer)) { a.Handled = true; CloseMenuInside(); } };
+        layer.Children.Add(card);
+        _outer.Children.Add(layer);
+        _menuLayer = layer;
+    }
 
     private void ApplyLook(bool dark)
     {

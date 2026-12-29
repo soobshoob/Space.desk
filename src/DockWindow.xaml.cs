@@ -47,7 +47,7 @@ public sealed partial class DockWindow : Window
     private int _workBottom;  // до какой высоты доступны окна, когда у дока своя полоса
     private bool _dark;
     private bool _wantShown = true;
-    private bool _menuOpen;
+    private bool _menuOpen => App.MenuOpen;
     private bool _placed;
     private int _hoverTicks;
     private bool _backgroundDark;
@@ -70,6 +70,11 @@ public sealed partial class DockWindow : Window
         InitializeComponent();
         _hwnd = PanelWindow.Setup(this, rounded: false);
         _appBar = new AppBar(_hwnd);
+        DownloadsButton.RightTapped += Files_RightTapped;
+        BinButton.RightTapped += Bin_RightTapped;
+        AppsButton.RightTapped += Apps_RightTapped;
+        Root.Background = Ui.Clear; // иначе промежутки между значками не ловят нажатия
+        Root.RightTapped += Dock_RightTapped;
         SystemBackdrop = _glass;
 
         ImportPinned();
@@ -426,30 +431,7 @@ public sealed partial class DockWindow : Window
             }
         }
 
-        var menu = new MenuFlyout();
-        menu.Opening += (_, _) => _menuOpen = true;
-        menu.Closed += (_, _) => _menuOpen = false;
-        var open = new MenuFlyoutItem { Text = running ? L.T("Новое окно") : L.T("Открыть") };
-        open.Click += (_, _) => Launcher.OpenLaunchString(item.Launch);
-        menu.Items.Add(open);
-        var pin = new MenuFlyoutItem { Text = item.Pinned ? L.T("Открепить от дока") : L.T("Закрепить в доке") };
-        pin.Click += (_, _) => TogglePin(item);
-        menu.Items.Add(pin);
-        if (running)
-        {
-            string exe = item.Windows[0].ExePath;
-            var wide = new ToggleMenuFlyoutItem { Text = L.T("Не делить экран плитками"), IsChecked = Tiler.IsWide(item.Key, exe) };
-            wide.Click += (_, _) => Tiler.SetWide(item.Key, wide.IsChecked);
-            menu.Items.Add(wide);
-            var close = new MenuFlyoutItem { Text = item.Windows.Count > 1 ? L.T("Закрыть все окна") : L.T("Закрыть окно") };
-            close.Click += (_, _) => { foreach (WinInfo w in item.Windows) PostMessage(w.Hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); };
-            menu.Items.Add(close);
-            // Для зависших программ: процесс завершается без вопросов, как «Снять задачу» в диспетчере задач.
-            var kill = new MenuFlyoutItem { Text = L.T("Завершить принудительно") };
-            kill.Click += (_, _) => ForceQuit(item);
-            menu.Items.Add(kill);
-        }
-        button.ContextFlyout = menu;
+        button.RightTapped += (_, e) => { e.Handled = true; ShowAppMenu(item, button); };
 
         var cell = new Grid { Width = 48, Height = 48 };
         cell.Children.Add(button);
@@ -538,24 +520,6 @@ public sealed partial class DockWindow : Window
         FilesDot.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         FilesDot.Width = _filesItem.Windows.Any(w => w.Hwnd == active) ? 12 : 4;
         FilesDot.Fill = Ui.Ink(_dark);
-        if (_menuOpen) return; // открытое меню не подменяем
-
-        var menu = new MenuFlyout();
-        menu.Opening += (_, _) => { _menuOpen = true; App.StackPopup.HidePopup(); };
-        menu.Closed += (_, _) => _menuOpen = false;
-        var downloads = new MenuFlyoutItem { Text = L.T("Открыть «Загрузки»") };
-        downloads.Click += (_, _) => Launcher.OpenFolder(Launcher.DownloadsFolder);
-        menu.Items.Add(downloads);
-        if (running)
-        {
-            var close = new MenuFlyoutItem { Text = _filesItem.Windows.Count > 1 ? L.T("Закрыть все окна") : L.T("Закрыть окно") };
-            close.Click += (_, _) => { foreach (WinInfo w in _filesItem.Windows) PostMessage(w.Hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); };
-            menu.Items.Add(close);
-            var kill = new MenuFlyoutItem { Text = L.T("Завершить принудительно") };
-            kill.Click += (_, _) => ForceQuit(_filesItem);
-            menu.Items.Add(kill);
-        }
-        DownloadsButton.ContextFlyout = menu;
     }
 
     private void Downloads_Click(object sender, RoutedEventArgs e)
@@ -568,4 +532,99 @@ public sealed partial class DockWindow : Window
     }
 
     private void Bin_Click(object sender, RoutedEventArgs e) => Launcher.OpenRecycleBin();
+
+    // ---------- меню по правой кнопке ----------
+
+    private void OpenMenu(FrameworkElement at, MenuHeader? header, List<MenuEntry> items)
+    {
+        App.Preview.HidePopup();
+        App.StackPopup.HidePopup();
+        Menu.Show(RectOf(at), _dark, header, items, center: true);
+    }
+
+    private void CloseOrQuit(List<MenuEntry> items, DockItem item)
+    {
+        items.Add(MenuEntry.Rule);
+        items.Add(new("\uE8BB", item.Windows.Count > 1 ? L.T("Закрыть все окна") : L.T("Закрыть окно"), () => { foreach (WinInfo w in item.Windows) PostMessage(w.Hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); }));
+        // Для зависших программ: процесс завершается без вопросов, как «Снять задачу» в диспетчере задач. Поэтому со второго нажатия.
+        items.Add(new("\uE71A", L.T("Завершить принудительно"), () => ForceQuit(item)) { Danger = true, Confirm = true });
+    }
+
+    private void ShowAppMenu(DockItem item, FrameworkElement button)
+    {
+        bool running = item.Windows.Count > 0;
+        var items = new List<MenuEntry>();
+        if (item.Windows.Count > 1)
+        {
+            items.Add(MenuEntry.Title(L.T("Окна")));
+            foreach (WinInfo w in item.Windows.Take(7))
+                items.Add(new("\uE737", w.Title.Length > 0 ? w.Title : item.Name, () => WindowTracker.Activate(w.Hwnd)) { Right = IsIconic(w.Hwnd) ? L.T("свёрнуто") : w.Hwnd == Foreground.Hwnd ? "●" : "" });
+            items.Add(MenuEntry.Rule);
+        }
+        items.Add(new(running ? "\uE78B" : "\uE8E5", running ? L.T("Новое окно") : L.T("Открыть"), () => Launcher.OpenLaunchString(item.Launch)));
+        string exe = running ? item.Windows[0].ExePath : System.IO.File.Exists(item.Launch) ? item.Launch : "";
+        if (exe.Length > 0) items.Add(new("\uE838", L.T("Открыть расположение"), () => Launcher.Reveal(exe)));
+        items.Add(new(item.Pinned ? "\uE77A" : "\uE718", item.Pinned ? L.T("Открепить от дока") : L.T("Закрепить в доке"), () => TogglePin(item)));
+        if (running)
+        {
+            bool wide = Tiler.IsWide(item.Key, item.Windows[0].ExePath);
+            items.Add(new("\uF0E2", L.T("Не делить экран плитками"), () => Tiler.SetWide(item.Key, !wide)) { Checked = wide });
+            CloseOrQuit(items, item);
+        }
+        string detail = !running ? L.T("не запущено") : item.Windows.Count == 1 ? (item.Windows[0].Title.Length > 0 && item.Windows[0].Title != item.Name ? item.Windows[0].Title : L.T("запущено")) : L.T("окон: ") + item.Windows.Count;
+        OpenMenu(button, new MenuHeader(item.Name, detail, item.Icon, running ? WindowIcons.For(item.Key) : null), items);
+    }
+
+    private void Files_RightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        var items = new List<MenuEntry>
+        {
+            new("\uEC50", L.T("Файловый менеджер"), Launcher.OpenFileManager),
+            new("\uE896", L.T("Открыть «Загрузки»"), () => Launcher.OpenFolder(Launcher.DownloadsFolder)),
+            new("\uE8A5", L.T("Документы"), () => Launcher.OpenFolder(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments))),
+            new("\uE8FC", L.T("Рабочий стол"), () => Launcher.OpenFolder(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))),
+        };
+        if (_filesItem.Windows.Count > 0) CloseOrQuit(items, _filesItem);
+        OpenMenu(DownloadsButton, new MenuHeader(L.T("Файлы"), _filesItem.Windows.Count > 0 ? L.T("окон: ") + _filesItem.Windows.Count : "", Glyph: "\uE8B7"), items);
+    }
+
+    private void Bin_RightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        bool empty = RecycleBin.Query().count == 0;
+        OpenMenu(BinButton, new MenuHeader(L.T("Корзина"), RecycleBin.Describe(), Glyph: "\uE74D"), new List<MenuEntry>
+        {
+            new("\uE8E5", L.T("Открыть"), Launcher.OpenRecycleBin),
+            MenuEntry.Rule,
+            new("\uE74D", L.T("Очистить корзину"), RecycleBin.Empty) { Danger = true, Confirm = true, Enabled = !empty },
+        });
+    }
+
+    private void Apps_RightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        OpenMenu(AppsButton, null, new List<MenuEntry>
+        {
+            new("\uE71D", L.T("Все приложения"), () => App.Launchpad.Toggle()),
+            new("\uE721", L.T("Поиск"), () => App.Spotlight.Toggle()),
+            new("\uE74C", L.T("Установленные приложения"), () => Launcher.Open("ms-settings:appsfeatures")),
+        });
+    }
+
+    /// <summary>Правая кнопка по самому доку: его режим и то, что рядом.</summary>
+    private void Dock_RightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        Settings s = App.Settings;
+        var items = new List<MenuEntry> { MenuEntry.Title(L.T("Док")) };
+        foreach (var (glyph, title, mode) in new[] { ("\uE73F", L.T("Прятать под окном"), "smart"), ("\uE70D", L.T("Всегда прятать"), "always"), ("\uE75B", L.T("Оставлять место"), "reserve") })
+            items.Add(new(glyph, title, () => { s.DockMode = mode; s.Save(); App.ApplySettings(); }) { Checked = s.DockMode == mode });
+        items.Add(MenuEntry.Rule);
+        items.Add(new("\uF0E2", L.T("Расставить окна плитками сейчас"), Tiler.ArrangeNow));
+        items.Add(new("\uE9D9", L.T("Диспетчер задач"), () => Launcher.Open("taskmgr.exe")));
+        items.Add(new("\uE713", L.T("Параметры дока"), () => App.SettingsPopup.OpenAt(2)));
+        App.Preview.HidePopup();
+        Menu.Show(Menu.Cursor() with { Top = _shown.Top, Bottom = _shown.Bottom }, _dark, null, items, center: true);
+    }
 }

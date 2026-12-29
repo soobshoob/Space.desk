@@ -50,6 +50,7 @@ public sealed partial class TopBarWindow : Window
 
         Hotkey.Register(_hwnd);
         StartLanguageWatch();
+        BarMenus();
         Hotkey.Pressed += () => App.Spotlight.Toggle();
         Hotkey.WinPressed += () => App.Dock?.OpenStart();
         Touchpad.DesktopSwipeUp += () => { if (!App.Launchpad.IsOpen) App.Launchpad.Toggle(); };
@@ -336,7 +337,61 @@ public sealed partial class TopBarWindow : Window
 
     // Левая кнопка — новая заметка; правая — поднять все заметки поверх окон.
     private void Note_Click(object sender, RoutedEventArgs e) => Notes.New();
-    private void Note_RightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e) { e.Handled = true; Notes.ShowAll(); }
+    private void Note_RightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e) 
+    {
+        e.Handled = true;
+        int count = Notes.All.Count();
+        Menu.Show(Anchor(NoteButton), _dark, new MenuHeader(L.T("Заметки"), count == 0 ? L.T("пока нет") : L.T("на рабочем столе: ") + count, Glyph: "\uE70B"), new List<MenuEntry>
+        {
+            new("\uE710", L.T("Новая заметка"), Notes.New),
+            new("\uE8A9", L.T("Показать все заметки"), Notes.ShowAll) { Enabled = count > 0 },
+        });
+    }
+
+    private void BarMenus()
+    {
+        GearButton.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            Menu.Show(Anchor(GearButton), _dark, null, new List<MenuEntry>
+            {
+                new("\uE713", L.T("Параметры Space.desk"), () => App.SettingsPopup.Toggle(Anchor(GearButton), _dark)),
+                new("\uE767", L.T("Звуки"), () => App.SettingsPopup.OpenAt(6)),
+                new("\uE897", L.T("Справка"), () => App.SettingsPopup.OpenAt(5)),
+                MenuEntry.Rule,
+                new("\uE770", L.T("Параметры Windows"), () => Launcher.Open("ms-settings:")),
+                new("\uE9D9", L.T("Диспетчер задач"), () => Launcher.Open("taskmgr.exe")),
+            });
+        };
+        FilesButton.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            (string glyph, string title, Environment.SpecialFolder folder)[] places =
+            {
+                ("\uE8FC", L.T("Рабочий стол"), Environment.SpecialFolder.DesktopDirectory), ("\uE8A5", L.T("Документы"), Environment.SpecialFolder.MyDocuments),
+                ("\uE91B", L.T("Изображения"), Environment.SpecialFolder.MyPictures), ("\uE8D6", L.T("Музыка"), Environment.SpecialFolder.MyMusic),
+            };
+            var items = new List<MenuEntry> { new("\uEC50", L.T("Файловый менеджер"), Launcher.OpenFileManager), new("\uE896", L.T("Открыть «Загрузки»"), () => Launcher.OpenFolder(Launcher.DownloadsFolder)) };
+            items.AddRange(places.Select(p => new MenuEntry(p.glyph, p.title, () => Launcher.OpenFolder(Environment.GetFolderPath(p.folder)))));
+            items.Add(MenuEntry.Rule);
+            items.Add(new("\uE74D", L.T("Корзина"), Launcher.OpenRecycleBin) { Right = RecycleBin.Query().count == 0 ? L.T("пусто") : "" });
+            Menu.Show(Anchor(FilesButton), _dark, null, items);
+        };
+        ClockButton.RightTapped += (_, e) => { e.Handled = true; ClockMenu(ClockButton); };
+        ClockCenterButton.RightTapped += (_, e) => { e.Handled = true; ClockMenu(ClockCenterButton); };
+    }
+
+    private void ClockMenu(FrameworkElement at)
+    {
+        string date = DateTime.Now.ToString("dd.MM.yyyy");
+        Menu.Show(Anchor(at), _dark, null, new List<MenuEntry>
+        {
+            new("\uE8C8", L.T("Копировать дату"), () => Launcher.CopyText(date)) { Right = date },
+            new("\uE823", L.T("Формат даты и времени"), () => App.SettingsPopup.OpenAt(1)),
+            new("\uE713", L.T("Дата и время в Windows"), () => Launcher.Open("ms-settings:dateandtime")),
+        });
+    }
+
 
     private void User_Click(object sender, RoutedEventArgs e) => App.UserPopup.Toggle(Anchor(UserButton), _dark);
 
