@@ -699,7 +699,7 @@ internal sealed class StackPopup : GlassPopup
 /// </summary>
 internal sealed class NotchView
 {
-    public const double Width = 460, Low = 218, Tall = 350; // «Системе» нужно больше места
+    public const double Width = 460, Low = 218, Tall = 350; // низкая — только «Музыка»
     private readonly Grid _root = new() { Width = Width, Height = Low, Background = Ui.Clear, Padding = new Thickness(0, 6, 0, 14), RowSpacing = 8 };
     private readonly TextBlock _title = new() { FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.5, Margin = new Thickness(18, 0, 18, 0) };
     private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
@@ -718,6 +718,8 @@ internal sealed class NotchView
     private bool _ready;
     private MusicPage? _music;
     private SystemPage? _system;
+    private NetworkPage? _network;
+    private WeatherPage? _weather;
     private static readonly int[] Order = { 0, 1, 3, 2 }; // Система, Сеть, Погода, Музыка
 
     public FrameworkElement Root => _root;
@@ -783,6 +785,10 @@ internal sealed class NotchView
         Set(2, _music.Root);
         _system = new SystemPage(dark);
         Set(0, _system.Root);
+        _network = new NetworkPage(dark);
+        Set(1, _network.Root);
+        _weather = new WeatherPage(dark);
+        Set(3, _weather.Root);
         Refresh();
         int mode = Math.Clamp(App.Settings.IslandMode, 0, TopBarWindow.ModeCount - 1);
         // Ленту можно прокрутить только после разметки: ставим её на текущий вид чуть позже и до тех пор не слушаем её.
@@ -810,30 +816,9 @@ internal sealed class NotchView
         if (App.Settings.IslandMode == 0) _system?.Update();
 
         SystemInfo.UpdateNetwork();
-        var net = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        net.Children.Add(Ui.Text(Wireless.Ssid.Length > 0 ? "Wi-Fi: " + Wireless.Ssid : L.T("Сеть"), 13, false, 0.7));
-        var speeds = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 28 };
-        speeds.Children.Add(Ui.Text("↓  " + SystemInfo.Rate(SystemInfo.DownRate), 20, true));
-        speeds.Children.Add(Ui.Text("↑  " + SystemInfo.Rate(SystemInfo.UpRate), 20, true));
-        net.Children.Add(speeds);
-        Set(1, net);
-
+        if (App.Settings.IslandMode == 1) _network?.Update();
         _music?.Update();
-
-        var weather = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        if (Weather.Ready)
-        {
-            var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
-            top.Children.Add(Ui.Text($"{Weather.Temp:0}°", 30, true));
-            var side = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            side.Children.Add(Ui.Text((Weather.Place.Length > 0 ? Weather.Place + " · " : "") + Weather.Describe(Weather.Code), 13.5, true));
-            side.Children.Add(Ui.Text(L.T("ощущается как ") + $"{Weather.Feels:0}°", 12.5, false, 0.7));
-            top.Children.Add(side);
-            weather.Children.Add(top);
-            weather.Children.Add(Ui.Text($"{L.T("макс. ")}{Weather.Max:0}°    {L.T("мин. ")}{Weather.Min:0}°    {L.T("ветер ")}{Weather.Wind:0} {L.T("км/ч")}", 12.5, false, 0.7));
-        }
-        else weather.Children.Add(Ui.Text(Weather.Short, 13, false, 0.7));
-        Set(3, weather);
+        if (App.Settings.IslandMode == 3) _weather?.Update();
     }
 
     private void Set(int page, UIElement content)

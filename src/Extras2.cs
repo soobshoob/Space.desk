@@ -13,19 +13,53 @@ using static SpaceDesk.Native;
 
 namespace SpaceDesk;
 
-/// <summary>Погода для центрального поля. Данные — открытая служба Open-Meteo, ключ не нужен.</summary>
+/// <summary>Город, добавленный для погоды.</summary>
+public sealed class WeatherPoint
+{
+    public string Name { get; set; } = "";
+    public string Detail { get; set; } = ""; // область, страна
+    public double Latitude { get; set; }
+    public double Longitude { get; set; }
+}
+
+internal sealed class Forecast
+{
+    public double Temp, Feels, Wind;
+    public int Code;
+    public List<(DateTime day, int code, double max, double min, int rain)> Days = new();
+    public List<(DateTime hour, double temp, int code)> Hours = new();
+    public DateTime LoadedAt;
+}
+
+/// <summary>
+/// Погода для центрального поля. Данные — открытая служба Open-Meteo, ключ не нужен.
+/// Первое место — основное: город из параметров или то, что определила Windows. Остальные города добавляет пользователь.
+/// </summary>
 internal static class Weather
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
-    private static DateTime _loadedAt = DateTime.MinValue;
-    private static string _loadedFor = "";
+    private static readonly Dictionary<string, Forecast> Loaded = new();
+    private static DateTime _retryAt = DateTime.MinValue;
+    private static string _retryFor = "";
     private static bool _busy;
 
-    public static bool Ready { get; private set; }
     public static string Problem { get; private set; } = "";
-    public static double Temp, Feels, Wind, Max, Min;
-    public static int Code;
-    public static string Place => App.Settings.WeatherPlace;
+    /// <summary>Растёт при каждом изменении: по нему страница понимает, что пора перерисоваться.</summary>
+    public static int Version { get; private set; }
+
+    public static List<WeatherPoint> Places => App.Settings.WeatherPlaces;
+    public static int Shown => Math.Clamp(App.Settings.WeatherShown, 0, Places.Count);
+    private static bool MainKnown => App.Settings.WeatherResolved.Length > 0;
+    public static string MainName => App.Settings.WeatherPlace.Length > 0 ? App.Settings.WeatherPlace : L.T("Моё место");
+    public static string Place => Shown == 0 ? MainName : Places[Shown - 1].Name;
+
+    private static string Key(int index)
+    {
+        Settings s = App.Settings;
+        return index == 0 ? Num(s.WeatherLatitude) + "," + Num(s.WeatherLongitude) : Num(Places[index - 1].Latitude) + "," + Num(Places[index - 1].Longitude);
+    }
+
+    public static Forecast? Current => Shown == 0 && !MainKnown ? null : Loaded.GetValueOrDefault(Key(Shown));
 
     public static string Describe(int code) => code switch
     {
@@ -42,83 +76,392 @@ internal static class Weather
         _ => L.T("облачно"),
     };
 
+    public static string Picture(int code) => code switch
+    {
+        0 => "☀️",
+        1 => "🌤️",
+        2 => "⛅",
+        3 => "☁️",
+        45 or 48 => "🌫️",
+        >= 51 and <= 57 => "🌦️",
+        >= 61 and <= 67 or >= 80 and <= 82 => "🌧️",
+        >= 71 and <= 77 or 85 or 86 => "🌨️",
+        >= 95 => "⛈️",
+        _ => "☁️",
+    };
+
     /// <summary>Короткая строка для полосы.</summary>
-    public static string Short =>
-        Ready ? $"{(Place.Length > 0 ? Place + "   " : "")}{Temp:0}°  ·  {Describe(Code)}" : (Problem.Length > 0 ? Problem : L.T("погода загружается"));
+    public static string Short => Current is { } f ? $"{Place}   {Weather.Deg(f.Temp)}°  ·  {Describe(f.Code)}" : Problem.Length > 0 ? Problem : L.T("погода загружается");
 
     private static string Num(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
+    /// <summary>Целые градусы, без «-0».</summary>
+    public static int Deg(double v) => (int)Math.Round(v, MidpointRounding.AwayFromZero);
+
+    public static void Show(int index)
+    {
+        App.Settings.WeatherShown = index;
+        App.Settings.Save();
+        _retryAt = DateTime.MinValue;
+        Version++;
+        _ = UpdateAsync();
+    }
+
+    public static void Add(WeatherPoint point)
+    {
+        int same = Places.FindIndex(p => Math.Abs(p.Latitude - point.Latitude) < 0.02 && Math.Abs(p.Longitude - point.Longitude) < 0.02);
+        if (same < 0) { Places.Add(point); same = Places.Count - 1; }
+        Show(same + 1);
+    }
+
+    public static void Remove(WeatherPoint point)
+    {
+        int at = Places.IndexOf(point);
+        if (at < 0) return;
+        int shown = Shown;
+        Places.RemoveAt(at);
+        Show(shown == at + 1 ? 0 : shown > at + 1 ? shown - 1 : shown);
+    }
+
+    /// <summary>Поиск города по названию, для окна «Города».</summary>
+    public static async Task<List<WeatherPoint>> SearchAsync(string name)
+    {
+        string url = "https://geocoding-api.open-meteo.com/v1/search?count=6&language=" + (L.English ? "en" : "uk") + "&name=" + Uri.EscapeDataString(name.Trim());
+        using JsonDocument found = JsonDocument.Parse(await Http.GetStringAsync(url));
+        var list = new List<WeatherPoint>();
+        if (!found.RootElement.TryGetProperty("results", out JsonElement results)) return list;
+        foreach (JsonElement r in results.EnumerateArray())
+        {
+            string Part(string key) => r.TryGetProperty(key, out JsonElement v) ? v.GetString() ?? "" : "";
+            list.Add(new WeatherPoint
+            {
+                Name = Part("name"), Latitude = r.GetProperty("latitude").GetDouble(), Longitude = r.GetProperty("longitude").GetDouble(),
+                Detail = string.Join(", ", new[] { Part("admin1"), Part("country") }.Where(p => p.Length > 0)),
+            });
+        }
+        return list;
+    }
+
+    /// <summary>Обновляет показанный город, если данные старше двадцати минут. Вызывать можно часто.</summary>
     public static async Task UpdateAsync(bool force = false)
     {
-        Settings s = App.Settings;
-        string key = s.WeatherCity.Trim().ToLowerInvariant();
         if (_busy) return;
-        if (!force && key == _loadedFor && (DateTime.Now - _loadedAt).TotalMinutes < 20) return;
+        Settings s = App.Settings;
+        string wanted = s.WeatherCity.Trim().ToLowerInvariant() + "/" + Shown;
+        if (!force && wanted == _retryFor && DateTime.Now < _retryAt) return;
+        if (!force && (Shown > 0 || (MainKnown && s.WeatherPlace.Length > 0)) && Current is { } fresh && (DateTime.Now - fresh.LoadedAt).TotalMinutes < 20) return;
         _busy = true;
+        _retryFor = wanted;
+        _retryAt = DateTime.Now.AddMinutes(2);
         try
         {
-            // 1. Место: город из параметров, иначе то, что разрешила определить Windows.
-            if (key.Length > 0 && s.WeatherResolved != key)
-            {
-                string url = "https://geocoding-api.open-meteo.com/v1/search?count=1&language=" + (L.English ? "en" : "uk") + "&name=" + Uri.EscapeDataString(s.WeatherCity.Trim());
-                using JsonDocument found = JsonDocument.Parse(await Http.GetStringAsync(url));
-                if (!found.RootElement.TryGetProperty("results", out JsonElement results) || results.GetArrayLength() == 0)
-                {
-                    Ready = false; Problem = L.T("город не найден"); _loadedFor = key; _loadedAt = DateTime.Now;
-                    return;
-                }
-                JsonElement first = results[0];
-                s.WeatherLatitude = first.GetProperty("latitude").GetDouble();
-                s.WeatherLongitude = first.GetProperty("longitude").GetDouble();
-                s.WeatherPlace = first.GetProperty("name").GetString() ?? s.WeatherCity.Trim();
-                s.WeatherResolved = key;
-                s.Save();
-            }
-            else if (key.Length == 0 && s.WeatherResolved != "auto")
-            {
-                if (s.WallpaperHasPlace) { s.WeatherLatitude = s.WallpaperLatitude; s.WeatherLongitude = s.WallpaperLongitude; }
-                else
-                {
-                    var access = await Windows.Devices.Geolocation.Geolocator.RequestAccessAsync();
-                    if (access != Windows.Devices.Geolocation.GeolocationAccessStatus.Allowed)
-                    {
-                        Ready = false; Problem = L.T("укажите город в параметрах"); _loadedFor = key; _loadedAt = DateTime.Now;
-                        return;
-                    }
-                    var position = await new Windows.Devices.Geolocation.Geolocator().GetGeopositionAsync();
-                    s.WeatherLatitude = Math.Round(position.Coordinate.Point.Position.Latitude, 2);
-                    s.WeatherLongitude = Math.Round(position.Coordinate.Point.Position.Longitude, 2);
-                }
-                s.WeatherPlace = "";
-                s.WeatherResolved = "auto";
-                s.Save();
-            }
-
-            // 2. Сама погода.
-            string request = "https://api.open-meteo.com/v1/forecast?latitude=" + Num(s.WeatherLatitude) + "&longitude=" + Num(s.WeatherLongitude) +
-                             "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto";
-            using JsonDocument doc = JsonDocument.Parse(await Http.GetStringAsync(request));
-            JsonElement current = doc.RootElement.GetProperty("current");
-            Temp = current.GetProperty("temperature_2m").GetDouble();
-            Feels = current.GetProperty("apparent_temperature").GetDouble();
-            Code = current.GetProperty("weather_code").GetInt32();
-            Wind = current.GetProperty("wind_speed_10m").GetDouble();
-            JsonElement daily = doc.RootElement.GetProperty("daily");
-            Max = daily.GetProperty("temperature_2m_max")[0].GetDouble();
-            Min = daily.GetProperty("temperature_2m_min")[0].GetDouble();
-            Ready = true;
+            if (Shown == 0 && !await ResolveMainAsync()) { Version++; return; }
+            string key = Key(Shown);
+            string request = "https://api.open-meteo.com/v1/forecast?latitude=" + key.Replace(",", "&longitude=") +
+                             "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code" +
+                             "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto";
+            Forecast forecast = Parse(await Http.GetStringAsync(request));
+            Loaded[key] = forecast;
             Problem = "";
-            _loadedFor = key;
-            _loadedAt = DateTime.Now;
         }
         catch (Exception ex)
         {
-            if (!Ready) Problem = L.T("нет связи");
-            _loadedFor = key;
-            _loadedAt = DateTime.Now.AddMinutes(-18); // повтор через пару минут
+            Problem = L.T("нет связи");
             Log.Write("Погода: " + ex.Message);
         }
-        finally { _busy = false; }
+        finally { _busy = false; Version++; }
+    }
+
+    private static Forecast Parse(string json)
+    {
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement current = doc.RootElement.GetProperty("current");
+        var f = new Forecast
+        {
+            Temp = current.GetProperty("temperature_2m").GetDouble(),
+            Feels = current.GetProperty("apparent_temperature").GetDouble(),
+            Code = current.GetProperty("weather_code").GetInt32(),
+            Wind = current.GetProperty("wind_speed_10m").GetDouble(),
+            LoadedAt = DateTime.Now,
+        };
+        // В конце недели отдельные значения бывают пустыми.
+        static double Number(JsonElement v) => v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
+        static DateTime Time(JsonElement v) => DateTime.Parse(v.GetString()!, CultureInfo.InvariantCulture);
+        JsonElement daily = doc.RootElement.GetProperty("daily"), days = daily.GetProperty("time");
+        for (int i = 0; i < days.GetArrayLength(); i++)
+            f.Days.Add((Time(days[i]), (int)Number(daily.GetProperty("weather_code")[i]), Number(daily.GetProperty("temperature_2m_max")[i]),
+                Number(daily.GetProperty("temperature_2m_min")[i]), (int)Number(daily.GetProperty("precipitation_probability_max")[i])));
+        DateTime now = Time(current.GetProperty("time")); // время того города, а не этого компьютера
+        JsonElement hourly = doc.RootElement.GetProperty("hourly"), hours = hourly.GetProperty("time");
+        for (int i = 0; i < hours.GetArrayLength() && f.Hours.Count < 8; i++)
+        {
+            DateTime hour = Time(hours[i]);
+            if (hour <= now || (f.Hours.Count > 0 && (hour - f.Hours[^1].hour).TotalHours < 3)) continue;
+            f.Hours.Add((hour, Number(hourly.GetProperty("temperature_2m")[i]), (int)Number(hourly.GetProperty("weather_code")[i])));
+        }
+        return f;
+    }
+
+    /// <summary>Основное место: город из параметров, иначе то, что разрешила определить Windows.</summary>
+    private static async Task<bool> ResolveMainAsync()
+    {
+        Settings s = App.Settings;
+        string key = s.WeatherCity.Trim().ToLowerInvariant();
+        if (key.Length > 0 && s.WeatherResolved != key)
+        {
+            WeatherPoint? first = (await SearchAsync(s.WeatherCity)).FirstOrDefault();
+            if (first == null) { Problem = L.T("город не найден"); return false; }
+            s.WeatherLatitude = first.Latitude;
+            s.WeatherLongitude = first.Longitude;
+            s.WeatherPlace = first.Name;
+            s.WeatherResolved = key;
+            s.Save();
+        }
+        else if (key.Length == 0 && s.WeatherResolved != "auto")
+        {
+            if (s.WallpaperHasPlace) { s.WeatherLatitude = s.WallpaperLatitude; s.WeatherLongitude = s.WallpaperLongitude; }
+            else
+            {
+                var access = await Windows.Devices.Geolocation.Geolocator.RequestAccessAsync();
+                if (access != Windows.Devices.Geolocation.GeolocationAccessStatus.Allowed) { Problem = L.T("укажите город в параметрах"); return false; }
+                var position = await new Windows.Devices.Geolocation.Geolocator().GetGeopositionAsync();
+                s.WeatherLatitude = Math.Round(position.Coordinate.Point.Position.Latitude, 2);
+                s.WeatherLongitude = Math.Round(position.Coordinate.Point.Position.Longitude, 2);
+            }
+            s.WeatherPlace = "";
+            s.WeatherResolved = "auto";
+            s.Save();
+        }
+        if (s.WeatherPlace.Length == 0)
+        {
+            // Название ближайшего города — из списка внутри программы: координаты для этого никуда не отправляются.
+            double latitude = s.WeatherLatitude, longitude = s.WeatherLongitude;
+            string name = await Task.Run(() => Nearest(latitude, longitude));
+            if (name.Length > 0)
+            {
+                try
+                {
+                    // То же название на языке интерфейса.
+                    WeatherPoint? local = (await SearchAsync(name)).FirstOrDefault(p => Distance(p.Latitude, p.Longitude, latitude, longitude) < 30);
+                    if (local != null) name = local.Name;
+                }
+                catch { }
+                s.WeatherPlace = name;
+                s.Save();
+            }
+        }
+        return true;
+    }
+
+    private static double Distance(double la1, double lo1, double la2, double lo2)
+    {
+        double y = (la1 - la2) * 111.2, x = (lo1 - lo2) * 111.2 * Math.Cos(la1 * Math.PI / 180);
+        return Math.Sqrt(x * x + y * y);
+    }
+
+    /// <summary>Ближайший город из списка GeoNames (от 10 тысяч жителей). Крупному городу небольшая фора перед пригородом.</summary>
+    private static string Nearest(double latitude, double longitude)
+    {
+        try
+        {
+            using var file = System.IO.File.OpenRead(System.IO.Path.Combine(AppContext.BaseDirectory, "data", "cities.tsv.gz"));
+            using var reader = new System.IO.StreamReader(new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress));
+            string best = "";
+            double score = 40;
+            while (reader.ReadLine() is { } line)
+            {
+                string[] p = line.Split('\t');
+                if (p.Length < 5) continue;
+                double la = double.Parse(p[2], CultureInfo.InvariantCulture);
+                if (Math.Abs(la - latitude) > 0.5) continue;
+                double km = Distance(la, double.Parse(p[3], CultureInfo.InvariantCulture), latitude, longitude);
+                double value = km - 1.5 * Math.Log10(Math.Max(1, double.Parse(p[4], CultureInfo.InvariantCulture)));
+                if (value < score) { score = value; best = p[0]; }
+            }
+            return best;
+        }
+        catch (Exception ex) { Log.Write("Погода, список городов: " + ex.Message); return ""; }
+    }
+}
+
+/// <summary>Вкладка «Погода»: города, сейчас, ближайшие сутки и неделя.</summary>
+internal sealed class WeatherPage
+{
+    public readonly Grid Root = new() { Background = Ui.Clear };
+    private readonly bool _dark;
+    private int _version = -1;
+
+    public WeatherPage(bool dark) => _dark = dark;
+
+    public void Update()
+    {
+        _ = Weather.UpdateAsync();
+        if (_version == Weather.Version) return;
+        _version = Weather.Version;
+        Ui.Dark = _dark;
+        Root.Children.Clear();
+        var box = new StackPanel { Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
+        box.Children.Add(Cities());
+        if (Weather.Current is { } f)
+        {
+            box.Children.Add(Now(f));
+            box.Children.Add(Hours(f));
+            box.Children.Add(Week(f));
+        }
+        else box.Children.Add(Ui.Text(Weather.Short, 13, false, 0.7));
+        Root.Children.Add(box);
+    }
+
+    private Grid Cities()
+    {
+        var row = new Grid { ColumnSpacing = 6 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        for (int i = 0; i <= Weather.Places.Count; i++)
+        {
+            int index = i;
+            chips.Children.Add(Ui.Pill(i == 0 ? Weather.MainName : Weather.Places[i - 1].Name, i == Weather.Shown, _dark, () => { Weather.Show(index); Update(); }, 26));
+        }
+        row.Children.Add(new ScrollViewer
+        {
+            Content = chips, HorizontalScrollMode = ScrollMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, IsTabStop = false,
+        });
+        Button add = Ui.Pill(L.T("+ город"), false, _dark, () => App.TopBar?.OpenCities(), 26);
+        Grid.SetColumn(add, 1);
+        row.Children.Add(add);
+        return row;
+    }
+
+    private static TextBlock Emoji(int code, double size) => new() { Text = Weather.Picture(code), FontSize = size, FontFamily = new FontFamily("Segoe UI Emoji"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+
+    private static StackPanel Now(Forecast f)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        row.Children.Add(Emoji(f.Code, 26));
+        row.Children.Add(Ui.Text($"{Weather.Deg(f.Temp)}°", 28, true));
+        var side = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        side.Children.Add(Ui.Text(Weather.Describe(f.Code) + ", " + L.T("ощущается как ") + $"{Weather.Deg(f.Feels)}°", 12.5, true));
+        side.Children.Add(Ui.Text($"{L.T("ветер ")}{f.Wind:0} {L.T("км/ч")}" + (f.Days.Count > 0 ? $"  ·  {L.T("осадки ")}{f.Days[0].rain} %" : ""), 12, false, 0.7));
+        row.Children.Add(side);
+        return row;
+    }
+
+    private static Grid Columns(int count)
+    {
+        var grid = new Grid();
+        for (int i = 0; i < count; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        return grid;
+    }
+
+    private static TextBlock Centered(string text, double size, bool bold, double opacity)
+    {
+        TextBlock block = Ui.Text(text, size, bold, opacity);
+        block.HorizontalAlignment = HorizontalAlignment.Center;
+        return block;
+    }
+
+    private static Grid Hours(Forecast f)
+    {
+        Grid grid = Columns(Math.Max(1, f.Hours.Count));
+        for (int i = 0; i < f.Hours.Count; i++)
+        {
+            var (hour, temp, code) = f.Hours[i];
+            var cell = new StackPanel { Spacing = 0 };
+            cell.Children.Add(Centered(hour.ToString("HH:mm"), 10.5, false, 0.55));
+            cell.Children.Add(Centered($"{Weather.Deg(temp)}°", 12.5, true, 0.95));
+            ToolTipService.SetToolTip(cell, Weather.Describe(code));
+            Grid.SetColumn(cell, i);
+            grid.Children.Add(cell);
+        }
+        return grid;
+    }
+
+    private static Border Week(Forecast f)
+    {
+        Grid grid = Columns(Math.Max(1, f.Days.Count));
+        var culture = CultureInfo.GetCultureInfo(L.English ? "en-GB" : "uk-UA");
+        for (int i = 0; i < f.Days.Count; i++)
+        {
+            var (day, code, max, min, rain) = f.Days[i];
+            var cell = new StackPanel { Spacing = 1, Background = Ui.Clear };
+            cell.Children.Add(Centered(i == 0 ? L.T("сегодня") : day.ToString("ddd d", culture), 10.5, i == 0, i == 0 ? 1 : 0.65));
+            cell.Children.Add(Emoji(code, 19));
+            cell.Children.Add(Centered($"{Weather.Deg(max)}°", 13, true, 1));
+            cell.Children.Add(Centered($"{Weather.Deg(min)}°", 11.5, false, 0.6));
+            ToolTipService.SetToolTip(cell, Weather.Describe(code) + ", " + L.T("осадки ") + rain + " %");
+            Grid.SetColumn(cell, i);
+            grid.Children.Add(cell);
+        }
+        return new Border { Background = Ui.Press, CornerRadius = new CornerRadius(12), Padding = new Thickness(4, 7, 4, 7), Child = grid };
+    }
+}
+
+/// <summary>Окно «Города»: найти и добавить город для погоды, убрать лишний.</summary>
+internal sealed class CitiesPopup : GlassPopup
+{
+    private readonly StackPanel _list = new() { Spacing = 2 };
+    private TextBox _input = new();
+    private RECT _anchor;
+    private int _query;
+
+    public void Toggle(RECT anchor, bool dark)
+    {
+        if (!BeginToggle(dark)) return;
+        _anchor = anchor;
+        Ui.Dark = dark;
+        (_list.Parent as ScrollViewer)?.ClearValue(ContentControl.ContentProperty);
+        var panel = new StackPanel { Spacing = 10, Padding = new Thickness(14) };
+        panel.Children.Add(Ui.Text(L.T("Города для погоды"), 16, true));
+        _input = new TextBox { PlaceholderText = L.T("Название города"), FontSize = 14 };
+        _input.TextChanged += (_, _) => _ = SearchAsync(dark);
+        _input.Loaded += (_, _) => _input.Focus(FocusState.Programmatic);
+        panel.Children.Add(_input);
+        panel.Children.Add(new ScrollViewer { Height = 250, Content = _list, IsTabStop = false });
+        TextBlock note = Ui.Text(L.T("Выбранный город виден и в полосе. Основное место меняется в параметрах, вкладка «Полоса»."), 12, false, 0.6);
+        note.TextWrapping = TextWrapping.Wrap;
+        panel.Children.Add(note);
+        ShowSaved(dark);
+        Present(panel, 340, 400, (w, h) => Below(_anchor, w, h, center: true), dark);
+    }
+
+    private void ShowSaved(bool dark)
+    {
+        Ui.Dark = dark;
+        _list.Children.Clear();
+        _list.Children.Add(Ui.Row("\uE819", Weather.MainName, Weather.Shown == 0 ? L.T("показан") : L.T("основное"), () => { Weather.Show(0); HidePopup(); }));
+        foreach (WeatherPoint point in Weather.Places.ToList())
+        {
+            var row = new Grid { ColumnSpacing = 4 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            int index = Weather.Places.IndexOf(point) + 1;
+            row.Children.Add(Ui.Row("\uE707", point.Name, Weather.Shown == index ? L.T("показан") : "", () => { Weather.Show(index); HidePopup(); }));
+            Button remove = Ui.Flat(Ui.Icon("\uE711", 11), () => { Weather.Remove(point); ShowSaved(dark); }, 10, 9, 8);
+            ToolTipService.SetToolTip(remove, L.T("Убрать город"));
+            Grid.SetColumn(remove, 1);
+            row.Children.Add(remove);
+            _list.Children.Add(row);
+        }
+    }
+
+    private async Task SearchAsync(bool dark)
+    {
+        int mine = ++_query;
+        string text = _input.Text.Trim();
+        if (text.Length < 2) { ShowSaved(dark); return; }
+        await Task.Delay(300); // ждём, пока допишут
+        if (mine != _query) return;
+        List<WeatherPoint> found;
+        string problem = L.T("город не найден");
+        try { found = await Weather.SearchAsync(text); }
+        catch { found = new(); problem = L.T("нет связи"); }
+        if (mine != _query || !IsOpen) return;
+        Ui.Dark = dark;
+        _list.Children.Clear();
+        foreach (WeatherPoint point in found) _list.Children.Add(Ui.Row("\uE710", point.Name, point.Detail, () => { Weather.Add(point); HidePopup(); }));
+        if (found.Count == 0) _list.Children.Add(Ui.Text(problem, 13, false, 0.7));
     }
 }
 

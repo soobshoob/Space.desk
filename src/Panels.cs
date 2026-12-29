@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Composition;
@@ -522,6 +523,13 @@ internal static class SystemInfo
 
     private static DateTime _netAt = DateTime.MinValue;
     private static long _netDown, _netUp;
+    public static readonly double[] DownLine = Enumerable.Repeat(-1.0, 60).ToArray(), UpLine = Enumerable.Repeat(-1.0, 60).ToArray();
+
+    private static void Push(double[] line, double value)
+    {
+        Array.Copy(line, 1, line, 0, line.Length - 1);
+        line[^1] = value;
+    }
     public static double DownRate { get; private set; }
     public static double UpRate { get; private set; }
 
@@ -545,6 +553,8 @@ internal static class SystemInfo
             {
                 DownRate = Math.Max(0, (down - _netDown) / seconds);
                 UpRate = Math.Max(0, (up - _netUp) / seconds);
+                Push(DownLine, DownRate);
+                Push(UpLine, UpRate);
             }
             _netDown = down; _netUp = up; _netAt = DateTime.Now;
         }

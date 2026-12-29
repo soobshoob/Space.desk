@@ -21,6 +21,7 @@ public partial class App : Application
     private static UserPopup? _user;
     private static CaffeinePopup? _caffeine;
     private static ToastPopup? _toastMenu;
+    private static CitiesPopup? _cities;
     private static SettingsPopup? _settings;
     private static AiPopup? _ai;
     private static StartPopup? _start;
@@ -57,6 +58,7 @@ public partial class App : Application
     internal static UserPopup UserPopup => _user ??= new();
     internal static CaffeinePopup CaffeinePopup => _caffeine ??= new();
     internal static ToastPopup ToastPopup => _toastMenu ??= new();
+    internal static CitiesPopup CitiesPopup => _cities ??= new();
     internal static SettingsPopup SettingsPopup => _settings ??= new();
     internal static AiPopup AiPopup => _ai ??= new();
     internal static StartPopup StartPopup => _start ??= new();
@@ -238,6 +240,7 @@ public partial class App : Application
         if (_user != null) yield return ("user", _user);
         if (_caffeine != null) yield return ("caffeine", _caffeine);
         if (_toastMenu != null) yield return ("toasts", _toastMenu);
+        if (_cities != null) yield return ("cities", _cities);
         if (_settings != null) yield return ("settings", _settings);
         if (_ai != null) yield return ("ai", _ai);
         if (_start != null) yield return ("start", _start);

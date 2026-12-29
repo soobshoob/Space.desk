@@ -130,6 +130,7 @@ internal static class Sensors
                 Memory(r);
                 Counters.Collect(r, _baseMhz);
                 Hwinfo.Read(r);
+                Asus.Read(r);
                 if (r.Gpu >= 0) Push(GpuLine, r.Gpu);
                 if (_ticks == 4 && Interlocked.Exchange(ref _reported, 1) == 0) Report(r);
             }
@@ -143,7 +144,7 @@ internal static class Sensors
     /// <summary>Один раз за запуск: что на этом компьютере удалось прочитать.</summary>
     private static void Report(Readings r) =>
         Log.Write($"Показатели: {_model}; {CpuName}, ядер {Cores}, {r.CpuGhz:0.0} ГГц; ОЗУ {RamSpeed} МГц; видео «{r.GpuName}» {r.Gpu:0} % {r.GpuTemp:0.#}° вентилятор {r.GpuFan:0}; второе «{r.OtherGpuName}»; " +
-                  $"процессор {r.CpuTemp:0.#}°; датчики ACPI: {Counters.Zones}; HWiNFO {(Hwinfo.Found ? "есть" : "нет")}, вентиляторов {r.Fans.Count}");
+                  $"процессор {r.CpuTemp:0.#}°; датчики ACPI: {Counters.Zones}; HWiNFO {(Hwinfo.Found ? "есть" : "нет")}, ASUS {Asus.State}, вентиляторов {r.Fans.Count}");
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PERFORMANCE_INFORMATION
@@ -332,6 +333,51 @@ internal static class Sensors
         }
     }
 
+    /// <summary>
+    /// Ноутбуки ASUS: драйвер ATKACPI, который ставит сама ASUS, отвечает на запросы без прав администратора.
+    /// Здесь только чтение (метод DSTS) — ничего не переключаем.
+    /// </summary>
+    private static class Asus
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle device, uint code, byte[] input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
+
+        private static Microsoft.Win32.SafeHandles.SafeFileHandle? _device;
+        private static bool _failed;
+        public static string State = "нет";
+
+        public static void Read(Readings r)
+        {
+            if (_failed) return;
+            if (_device == null)
+            {
+                _device = CreateFileW(@"\\.\ATKACPI", 0xC0000000, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
+                if (_device.IsInvalid) { _failed = true; return; }
+            }
+            int cpu = Ask(0x00120094), one = Ask(0x00110013), two = Ask(0x00110014), three = Ask(0x00110031);
+            State = $"есть ({cpu:X}, {one:X}, {two:X}, {three:X})";
+            if (r.CpuTemp < 0 && Value(cpu) is > 0 and < 130 and int t) r.CpuTemp = t;
+            if (r.Fans.Count > 0) return; // HWiNFO уже дал обороты точнее
+            void Fan(string name, int raw) { if (Value(raw) is >= 0 and <= 100 and int v && raw != 0) r.Fans.Add((name, v * 100)); }
+            Fan(L.T("вентилятор ЦП"), one);
+            Fan(L.T("вентилятор видео"), two);
+            Fan(L.T("средний вентилятор"), three);
+        }
+
+        /// <summary>Старшая часть ответа — признак, что устройство есть; младшая — само значение.</summary>
+        private static int Value(int raw) => (raw & 0xFFFF0000) == 0x00010000 ? raw & 0xFFFF : -1;
+
+        private static int Ask(uint device)
+        {
+            var input = new byte[16];
+            BitConverter.GetBytes(0x53545344u /* DSTS */).CopyTo(input, 0);
+            BitConverter.GetBytes(8).CopyTo(input, 4);
+            BitConverter.GetBytes(device).CopyTo(input, 8);
+            var output = new byte[16];
+            return DeviceIoControl(_device!, 0x0022240C, input, input.Length, output, output.Length, out _, IntPtr.Zero) ? BitConverter.ToInt32(output, 0) : 0;
+        }
+    }
+
     /// <summary>Общая память HWiNFO: её читают многие программы. Нужен запущенный HWiNFO с включённой «Shared Memory Support».</summary>
     private static class Hwinfo
     {
@@ -440,7 +486,7 @@ internal sealed class SystemPage
         ToolTipService.SetToolTip(_tiles[index], tip);
     }
 
-    private static Grid Line(string left, string right, double size = 12, bool strong = false, Brush? color = null)
+    internal static Grid Line(string left, string right, double size = 12, bool strong = false, Brush? color = null)
     {
         var line = new Grid { ColumnSpacing = 8 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -455,7 +501,7 @@ internal sealed class SystemPage
         return line;
     }
 
-    private static TextBlock Small(string text)
+    internal static TextBlock Small(string text)
     {
         TextBlock block = Ui.Text(text, 11, false, 0.65);
         block.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -473,7 +519,7 @@ internal sealed class SystemPage
     }
 
     /// <summary>График за последнюю минуту: линия и лёгкая заливка под ней. Шкала всегда от 0 до 100 %.</summary>
-    private static Grid Chart(double[] history, bool dark)
+    internal static Grid Chart(double[] history, bool dark)
     {
         const double width = 100;
         Brush color = history[^1] >= 90 ? Ui.Warn(dark) : Ui.Ink(dark);
@@ -518,7 +564,7 @@ internal sealed class SystemPage
         }
         Temp(L.T("процессор"), r.CpuTemp);
         Temp(L.T("видеокарта"), r.GpuTemp);
-        Temp(L.T("общий датчик"), r.SystemTemp);
+        if (r.CpuTemp < 0) Temp(L.T("общий датчик"), r.SystemTemp);
         Fan(L.T("вентилятор видео"), r.GpuFan);
         foreach (var (name, rpm) in r.Fans) Fan(name, rpm);
         if (rows == 0) box.Children.Add(Small(L.T("нет данных")));

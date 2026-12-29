@@ -210,18 +210,23 @@ internal sealed class CaffeinePopup : GlassPopup
         note.TextWrapping = TextWrapping.Wrap;
         panel.Children.Add(note);
 
-        // Та же настройка, что на вкладке «Заставка»: здесь её удобно переключить на ходу. Без заставки не действует.
+        // Та же настройка, что на вкладке «Заставка»: здесь её удобно переключить на ходу. Менять можно всегда, действует — пока включена заставка.
         panel.Children.Add(Ui.Divider());
         var lockText = Ui.Text(L.T("Блокировать компьютер после заставки"), 14);
         lockText.TextWrapping = TextWrapping.Wrap;
-        var saverLock = new CheckBox { Content = lockText, IsChecked = App.Settings.SaverLock, IsEnabled = App.Settings.SaverOn };
+        var saverLock = new CheckBox { Content = lockText, IsChecked = App.Settings.SaverLock };
         saverLock.Click += (_, _) =>
         {
             App.Settings.SaverLock = saverLock.IsChecked == true;
             App.Settings.Save();
         };
-        if (!App.Settings.SaverOn) lockText.Opacity = 0.45;
         panel.Children.Add(saverLock);
+        if (!App.Settings.SaverOn)
+        {
+            TextBlock off = Ui.Text(L.T("Сейчас заставка выключена, поэтому оболочка компьютер не блокирует."), 13, false, 0.65);
+            off.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(off);
+        }
 
         Present(panel, 310, 280, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
     }
@@ -419,6 +424,8 @@ internal sealed class SettingsPopup : GlassPopup
                 if (value == s.WeatherCity) return;
                 s.WeatherCity = value;
                 s.WeatherResolved = "";
+                s.WeatherPlace = "";
+                s.WeatherShown = 0;
                 s.Save();
                 _ = Weather.UpdateAsync(force: true);
             }

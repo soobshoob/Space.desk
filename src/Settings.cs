@@ -40,6 +40,8 @@ public sealed class Settings
     public string WeatherPlace { get; set; } = "";
     public double WeatherLatitude { get; set; } = 0;
     public double WeatherLongitude { get; set; } = 0;
+    public System.Collections.Generic.List<WeatherPoint> WeatherPlaces { get; set; } = new(); // добавленные города
+    public int WeatherShown { get; set; }                    // какой показан: 0 — основной
     public string Language { get; set; } = "uk";            // uk | en
     public bool BarLabels { get; set; } = true;             // кнопки слева в полосе: подписи или значки
     public double TextScale { get; set; } = 1.0;            // масштаб текста

@@ -425,7 +425,7 @@ public sealed partial class TopBarWindow : Window
         App.Settings.Save();
         if (App.Settings.IslandMode == 2) _ = Media.UpdateAsync();
         RenderIsland(force: true);
-        if (_notchOpen && App.Settings.IslandMode == 0 && !_notchTall) { _notchTall = true; ShapeNotch(); }
+        if (_notchOpen && App.Settings.IslandMode != 2 && !_notchTall) { _notchTall = true; ShapeNotch(); }
     }
 
     /// <summary>По наведению поле вырастает вниз из полосы: подробности и выбор того, что показывать.</summary>
@@ -444,7 +444,7 @@ public sealed partial class TopBarWindow : Window
     {
         if (_notchOpen || _hiddenForFullscreen || _rect.Width == 0) return;
         _notchIsland = Anchor(Island);
-        _notchTall = App.Settings.IslandMode == 0;
+        _notchTall = App.Settings.IslandMode != 2;
         _notchHold = hold ? DateTime.Now.AddSeconds(4) : DateTime.MinValue;
         _notchOutside = DateTime.MinValue;
         NotchHost.Children.Clear();
@@ -505,6 +505,13 @@ public sealed partial class TopBarWindow : Window
         if (p.X < _notchRect.Left || p.X > _notchRect.Right || p.Y < _notchIsland.Top || p.Y > _notchRect.Bottom) return false;
         Media.Cycle(direction);
         return true;
+    }
+
+    /// <summary>Окно «Города» на месте раскрытой панели.</summary>
+    internal void OpenCities()
+    {
+        CloseNotch();
+        App.CitiesPopup.Toggle(Anchor(Island), _dark);
     }
 
     private void CloseNotch()

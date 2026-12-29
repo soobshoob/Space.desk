@@ -51,7 +51,7 @@ Two things live outside the shell:
 
 ## What is inside
 
-**Top bar.** Active app, quick buttons, tray icons, keyboard layout, Wi-Fi, Bluetooth, volume, brightness, notifications, calendar, "keep awake". The field in the middle opens on hover: system load, network, weather or a music player.
+**Top bar.** Active app, quick buttons, tray icons, keyboard layout, Wi-Fi, Bluetooth, volume, brightness, notifications, calendar, "keep awake". The field in the middle opens on hover: system load, network with VPN switches, a week of weather for your cities, or a music player.
 
 **Dock.** Start, all apps, pinned and running programs, Downloads, Recycle Bin. Window previews on hover, force-quit from the menu.
 
@@ -87,7 +87,7 @@ Source available: the code is open to read and change, selling is not allowed. F
 - [LICENSE.uk.md](LICENSE.uk.md) (Ukrainian)
 - [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt): parts made by other people, under their own licenses
 
-The tray icon host is adapted from [ManagedShell](https://github.com/cairoshell/ManagedShell) (Apache 2.0) and the transparent window from [WinUIEx](https://github.com/dotMorten/WinUIEx) (MIT). Weather comes from [Open-Meteo](https://open-meteo.com/); its free service is meant for non-commercial use.
+The tray icon host is adapted from [ManagedShell](https://github.com/cairoshell/ManagedShell) (Apache 2.0) and the transparent window from [WinUIEx](https://github.com/dotMorten/WinUIEx) (MIT). City names near you come from [GeoNames](https://www.geonames.org/) (CC BY 4.0) and are looked up offline. Weather comes from [Open-Meteo](https://open-meteo.com/); its free service is meant for non-commercial use.
 
 ## The Space family / Родина Space
 

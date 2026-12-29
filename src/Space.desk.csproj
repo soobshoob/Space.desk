@@ -33,6 +33,7 @@
   <ItemGroup>
     <!-- Значки семьи Space и лицензии лежат рядом с программой: и в установщике, и в портативном архиве. -->
     <None Include="..\brand\*.*" Link="brand\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\data\*.*" Link="data\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\LICENSE.md;..\LICENSE.uk.md;..\THIRD-PARTY-LICENSES.txt" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- Установщик: собирается, когда рядом с проектом лежит файл make-setup.flag. Итог: release\Space.desk-Setup.exe -->
