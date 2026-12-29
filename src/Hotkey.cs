@@ -29,7 +29,10 @@ internal static class Hotkey
     public static long LastKeyTick => _lastKey;
     private static uint _hookThread;
     private static Microsoft.UI.Dispatching.DispatcherQueue? _queue;
-    public static string Description { get; private set; } = L.T("клавиша не назначена");
+    /// <summary>Чем вызывается поиск; собирается при каждом чтении, чтобы язык был текущим.</summary>
+    public static string Description => _registered ? L.T("Alt + Пробел")
+            : _hook != IntPtr.Zero ? L.T("Alt + Пробел (сочетание занято другой программой, оболочка перехватывает его первой)")
+            : L.T("клавишу назначить не удалось");
     public static event Action? Pressed;
     public static event Action? WinPressed;
     public static event Action<int>? SwitchStep;
@@ -43,7 +46,6 @@ internal static class Hotkey
         if (_registered || _hwnd == IntPtr.Zero || RemoteDesk.Active) return;
         if (!RegisterHotKey(_hwnd, 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE)) return;
         _registered = true;
-        Description = L.T("Alt + Пробел");
         Log.Write("Клавиши: Alt+Пробел теперь зарегистрирован обычным способом");
     }
 
@@ -89,9 +91,6 @@ internal static class Hotkey
         thread.Start();
         ready.Wait(2000);
 
-        Description = _registered ? L.T("Alt + Пробел")
-            : _hook != IntPtr.Zero ? L.T("Alt + Пробел (сочетание занято другой программой, оболочка перехватывает его первой)")
-            : L.T("клавишу назначить не удалось");
         Log.Write($"Клавиши: Alt+Пробел зарегистрирован: {_registered} (код {error}); перехват в отдельном потоке: {(_hook != IntPtr.Zero ? "включён" : "ошибка")}");
     }
 

@@ -216,7 +216,7 @@ internal static class SearchPlugins
 /// </summary>
 internal static class Tiler
 {
-    private const double MinWidth = 600, MinHeight = 380; // удобный минимум плитки, без учёта масштаба
+    private const double MinWidth = 560, MinHeight = 330; // удобный минимум плитки, без учёта масштаба
     private const int Slack = 24;                         // терминал округляет размер до строки: это не «не поместилось»
 
     // Начала имён программ, которым нечего делать на половине экрана.
@@ -230,7 +230,10 @@ internal static class Tiler
     private static readonly Dictionary<IntPtr, string> Applied = new();
     private static readonly Dictionary<IntPtr, RECT> Cell = new();     // окно → его ячейка
     private static readonly Dictionary<IntPtr, RECT> Placed = new();   // окно → где оно оказалось после расстановки
-    private static readonly Dictionary<IntPtr, (int W, int H)> Least = new(); // окно → меньше чего оно не сжимается (узнаём на деле)
+    private static readonly Dictionary<IntPtr, (int W, int H, IntPtr Monitor, bool Sure)> Least = new(); // окно → меньше чего оно не сжимается; Sure — так сказала сама программа
+    private static readonly Dictionary<IntPtr, (DateTime At, int Tries)> Check = new(); // только что поставленные окна: через миг проверяем, встали ли
+    private static readonly HashSet<IntPtr> ZoomedWide = new();
+    private static readonly Dictionary<IntPtr, string> Described = new(); // монитор → последняя запись о раскладке в журнале
     private static readonly HashSet<IntPtr> Wide = new();
     private static readonly Dictionary<IntPtr, List<IntPtr>> Zoomed = new(); // монитор → развёрнутые окна, которых плитки не касаются
     private static readonly Dictionary<IntPtr, IntPtr> Loose = new();        // широкое окно на горизонтальном экране → монитор
@@ -242,6 +245,22 @@ internal static class Tiler
     [System.Runtime.InteropServices.DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
 
     private static double ScaleOf(IntPtr monitor) => GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0 && dpi > 0 ? dpi / 96.0 : 1;
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MINMAXINFO { public POINT Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack; }
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern IntPtr AskMinMax(IntPtr hwnd, uint message, IntPtr wParam, ref MINMAXINFO info, uint flags, uint timeout, out IntPtr result);
+
+    /// <summary>Наименьший размер, который объявляет сама программа. Измерять его на глаз ненадёжно: во время анимации окно ещё прежнего размера.</summary>
+    private static void AskLeast(IntPtr hwnd, IntPtr monitor)
+    {
+        if (Least.TryGetValue(hwnd, out var old) && old.Monitor == monitor && !old.Sure) return;
+        var info = new MINMAXINFO();
+        bool answered = AskMinMax(hwnd, 0x0024 /* WM_GETMINMAXINFO */, IntPtr.Zero, ref info, 2 /* SMTO_ABORTIFHUNG */, 80, out _) != IntPtr.Zero;
+        RECT work = InfoOf(monitor).rcWork;
+        if (answered && info.MinTrack.X > 0 && info.MinTrack.X <= work.Width && info.MinTrack.Y <= work.Height) Least[hwnd] = (info.MinTrack.X, info.MinTrack.Y, monitor, true);
+        else Least.Remove(hwnd);
+    }
 
     private static bool Far(RECT a, RECT b) =>
         Math.Abs(a.Left - b.Left) > 10 || Math.Abs(a.Top - b.Top) > 10 || Math.Abs(a.Right - b.Right) > 10 || Math.Abs(a.Bottom - b.Bottom) > 10;
@@ -302,7 +321,7 @@ internal static class Tiler
     /// <summary>Окна, которые участвуют в расстановке, по мониторам. Заодно отмечает те, которым нужна вся ширина.</summary>
     private static Dictionary<IntPtr, List<IntPtr>> Collect(bool zoomed)
     {
-        Wide.Clear(); Zoomed.Clear(); Loose.Clear(); Crowd.Clear();
+        Wide.Clear(); Zoomed.Clear(); ZoomedWide.Clear(); Loose.Clear(); Crowd.Clear();
         var byMonitor = new Dictionary<IntPtr, List<IntPtr>>();
         foreach (WinInfo w in WindowTracker.Snapshot())
         {
@@ -315,6 +334,7 @@ internal static class Tiler
             {
                 if (!Zoomed.TryGetValue(monitor, out var full)) Zoomed[monitor] = full = new List<IntPtr>();
                 full.Add(w.Hwnd);
+                if ((style & WS_THICKFRAME) == 0 || IsWide(w.Key, w.ExePath)) ZoomedWide.Add(w.Hwnd);
                 continue;
             }
             MONITORINFO info = InfoOf(monitor);
@@ -326,7 +346,7 @@ internal static class Tiler
             bool rigid = (style & WS_THICKFRAME) == 0;
             if (rigid && ((style & WS_MAXIMIZEBOX) == 0 || bounds.Width < 700 * ScaleOf(monitor))) continue;
             bool wide = rigid || IsWide(w.Key, w.ExePath);
-            if (!portrait && (wide || (Least.TryGetValue(w.Hwnd, out var least) && least.W > info.rcWork.Width / 2 + Slack)))
+            if (!portrait && (wide || (Least.TryGetValue(w.Hwnd, out var least) && least.Monitor == monitor && least.W > info.rcWork.Width / 2 + Slack)))
             {
                 Loose[w.Hwnd] = monitor;
                 continue;
@@ -354,22 +374,25 @@ internal static class Tiler
             Settle(byMonitor);
             var alive = new HashSet<IntPtr>(byMonitor.Values.SelectMany(l => l));
             foreach (IntPtr gone in Cell.Keys.Where(h => !alive.Contains(h)).ToList()) { Cell.Remove(gone); Placed.Remove(gone); }
+            foreach (IntPtr gone in Check.Keys.Where(h => !alive.Contains(h)).ToList()) Check.Remove(gone);
             foreach (IntPtr gone in Least.Keys.Where(h => !IsWindowVisible(h)).ToList()) Least.Remove(gone);
 
             foreach (var (monitor, present) in byMonitor)
             {
                 if (!Order.TryGetValue(monitor, out var order)) Order[monitor] = order = new List<IntPtr>();
-                order.RemoveAll(h => !present.Contains(h));
-                foreach (IntPtr h in present) if (!order.Contains(h)) order.Add(h);
+                int left = order.RemoveAll(h => !present.Contains(h));
+                foreach (IntPtr h in present) if (!order.Contains(h)) { order.Add(h); left++; }
+                // Состав окон другой: то, что мы сами предположили о размерах, проверяем заново.
+                if (left > 0) foreach (IntPtr h in Least.Where(l => !l.Value.Sure && l.Value.Monitor == monitor).Select(l => l.Key).ToList()) Least.Remove(h);
+                if (!dragged && Verify(monitor, order)) Applied.Remove(monitor);
 
-                foreach (IntPtr moved in order.Where(h => Placed.TryGetValue(h, out RECT was) && !IsZoomed(h) && Far(BoundsOf(h), was)).ToList())
+                foreach (IntPtr moved in order.Where(h => (dragged || !Check.ContainsKey(h)) && Placed.TryGetValue(h, out RECT was) && !IsZoomed(h) && Far(BoundsOf(h), was)).ToList())
                 {
                     RECT now = BoundsOf(moved);
                     if (!dragged)
                     {
                         // Размер или место изменила сама программа (или Win+стрелка): не спорим с ней, только запоминаем.
                         Placed[moved] = now;
-                        if (Learn(moved, now)) Applied.Remove(monitor);
                         continue;
                     }
                     // Окно перетащили: если его бросили на место другого окна, они меняются местами; иначе оно возвращается в свою ячейку.
@@ -389,8 +412,8 @@ internal static class Tiler
                 string signature = mode + "/" + App.Settings.TileGap + "/" + place.Left + "," + place.Top + "," + place.Right + "," + place.Bottom + "/" + string.Join(",", order.Select(h => h + (Wide.Contains(h) ? "w" : "")));
                 if (!_force && Applied.TryGetValue(monitor, out string? last) && last == signature) continue;
                 Applied[monitor] = signature;
-                // Если какое-то окно не сжалось до своей плитки, раскладываем ещё раз, уже зная его размер.
-                for (int attempt = 0; attempt < 3 && Arrange(monitor, order, mode); attempt++) { }
+                foreach (IntPtr h in order) if (!Wide.Contains(h)) AskLeast(h, monitor);
+                Arrange(monitor, order, mode);
             }
             foreach (IntPtr gone in Order.Keys.Where(m => !byMonitor.ContainsKey(m)).ToList()) { Order.Remove(gone); Applied.Remove(gone); }
         }
@@ -412,9 +435,18 @@ internal static class Tiler
                 ShowWindowAsync(hwnd, 3 /* SW_MAXIMIZE */);
                 Log.Write("Плитки: окно одно на экране, развёрнуто: " + ClassOf(hwnd));
             }
-        foreach (var (monitor, list) in byMonitor)
-            if (Zoomed.TryGetValue(monitor, out var full) && list.Any(h => Wide.Contains(h) && Arrived(h, monitor)))
-                list.AddRange(full);
+        foreach (var (monitor, full) in Zoomed)
+        {
+            if (!byMonitor.TryGetValue(monitor, out var list)) list = new List<IntPtr>();
+            // Появилось новое окно — делим экран на всех, даже если остальные были развёрнуты. Программы, которым нужна вся ширина, остаются как есть.
+            // Пока новых окон нет, развёрнутое пользователем окно не трогаем. При запуске оболочки раскладываем всё, что открыто.
+            bool wide = list.Any(h => Wide.Contains(h) && Arrived(h, monitor));
+            List<IntPtr> join = wide ? full : full.Where(h => !ZoomedWide.Contains(h)).ToList();
+            bool fresh = !_known || list.Concat(join).Any(h => Arrived(h, monitor));
+            if (!fresh || join.Count == 0 || list.Count + join.Count < 2) continue;
+            list.AddRange(join);
+            byMonitor[monitor] = list;
+        }
 
         foreach (IntPtr gone in Home.Keys.Where(h => !IsWindowVisible(h)).ToList()) Home.Remove(gone);
         foreach (var (hwnd, monitor) in Loose) Home[hwnd] = monitor;
@@ -422,16 +454,41 @@ internal static class Tiler
         _known = true;
     }
 
-    /// <summary>Окно оказалось больше своей ячейки: запоминаем, меньше чего оно не бывает. true — узнали новое.</summary>
-    private static bool Learn(IntPtr hwnd, RECT now)
+    /// <summary>
+    /// Проверяет окна через полсекунды после расстановки. Не на месте — ставим ещё раз (программа могла вернуть себе прежний размер).
+    /// Не помогло и окно больше ячейки — значит, меньше оно не бывает. true — узнали новое, нужна другая раскладка.
+    /// </summary>
+    private static bool Verify(IntPtr monitor, List<IntPtr> windows)
     {
-        if (Wide.Contains(hwnd) || !Cell.TryGetValue(hwnd, out RECT cell)) return false;
-        Least.TryGetValue(hwnd, out var old);
-        int w = now.Width > cell.Width + Slack ? Math.Max(old.W, now.Width) : old.W;
-        int h = now.Height > cell.Height + Slack ? Math.Max(old.H, now.Height) : old.H;
-        if (w == old.W && h == old.H) return false;
-        Least[hwnd] = (w, h);
-        return true;
+        bool learned = false;
+        foreach (IntPtr hwnd in windows)
+        {
+            if (!Check.TryGetValue(hwnd, out var check) || (DateTime.Now - check.At).TotalMilliseconds < 500) continue;
+            if (IsZoomed(hwnd) || !Cell.TryGetValue(hwnd, out RECT cell)) { Check.Remove(hwnd); continue; }
+            RECT now = BoundsOf(hwnd);
+            if (Far(now, cell) && check.Tries < 2 && Responds(hwnd)) { Check[hwnd] = (DateTime.Now, check.Tries + 1); Put(hwnd, cell); continue; }
+            Check.Remove(hwnd);
+            Placed[hwnd] = now;
+            if (Wide.Contains(hwnd) || (now.Width <= cell.Width + Slack && now.Height <= cell.Height + Slack)) continue;
+            Least.TryGetValue(hwnd, out var old);
+            var size = (Math.Max(old.W, now.Width > cell.Width + Slack ? now.Width : 0), Math.Max(old.H, now.Height > cell.Height + Slack ? now.Height : 0));
+            if (old.Monitor == monitor && size == (old.W, old.H)) continue;
+            Least[hwnd] = (size.Item1, size.Item2, monitor, false);
+            Log.Write($"Плитки: {ClassOf(hwnd)} не сжимается меньше {now.Width}×{now.Height}, ячейка {cell.Width}×{cell.Height}");
+            learned = true;
+        }
+        return learned;
+    }
+
+    private static void Put(IntPtr hwnd, RECT c)
+    {
+        // У окон Windows есть невидимая рамка: учитываем её, чтобы видимые края встали точно в ячейку.
+        GetWindowRect(hwnd, out RECT outer);
+        RECT visible = BoundsOf(hwnd);
+        int dl = visible.Left - outer.Left, dt = visible.Top - outer.Top, dr = outer.Right - visible.Right, db = outer.Bottom - visible.Bottom;
+        // Окно ещё движется после «развернуть»: видимые границы пока старые. Точнее встанет при проверке.
+        if (new[] { dl, dt, dr, db }.Any(d => d < -2 || d > 40)) dl = dt = dr = db = 0;
+        SetWindowPos(hwnd, IntPtr.Zero, c.Left - dl, c.Top - dt, c.Width + dl + dr, c.Height + dt + db, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     /// <summary>Пропорции горизонтального экрана (ширина к высоте): по ним подбирается высота полосы на вертикальном.</summary>
@@ -527,28 +584,27 @@ internal static class Tiler
         return sb.ToString();
     }
 
-    /// <summary>Ставит окна в ячейки. true — какое-то окно не поместилось и об этом узнали впервые.</summary>
-    private static bool Arrange(IntPtr monitor, List<IntPtr> windows, string mode)
+    /// <summary>Ставит окна в ячейки.</summary>
+    private static void Arrange(IntPtr monitor, List<IntPtr> windows, string mode)
     {
         List<RECT> cells = Cells(monitor, windows, mode);
-        bool learned = false;
         for (int i = 0; i < windows.Count; i++)
         {
             IntPtr hwnd = windows[i];
-            RECT c = cells[i];
-            if (!Responds(hwnd)) { Applied.Remove(monitor); continue; } // программа занята: поставим на место, когда ответит
+            if (!Responds(hwnd)) { Applied.Remove(monitor); Home.Remove(hwnd); continue; } // программа занята: поставим на место, когда ответит
             if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-            // У окон Windows есть невидимая рамка: учитываем её, чтобы видимые края встали точно в ячейку.
-            GetWindowRect(hwnd, out RECT outer);
-            RECT visible = BoundsOf(hwnd);
-            int dl = visible.Left - outer.Left, dt = visible.Top - outer.Top, dr = outer.Right - visible.Right, db = outer.Bottom - visible.Bottom;
-            SetWindowPos(hwnd, IntPtr.Zero, c.Left - dl, c.Top - dt, c.Width + dl + dr, c.Height + dt + db, SWP_NOZORDER | SWP_NOACTIVATE);
-            RECT now = BoundsOf(hwnd);
-            Cell[hwnd] = c;
-            Placed[hwnd] = now;
-            learned |= Learn(hwnd, now);
+            Put(hwnd, cells[i]);
+            Cell[hwnd] = cells[i];
+            Placed[hwnd] = BoundsOf(hwnd);
+            Check[hwnd] = (DateTime.Now, 0);
         }
-        return learned;
+        int places = cells.Select(c => (c.Left, c.Top, c.Right, c.Bottom)).Distinct().Count();
+        RECT work = InfoOf(monitor).rcWork;
+        string line = ($"Плитки: окон {windows.Count}, мест {places}, экран {work.Width}×{work.Height}, развёрнуто {(Zoomed.TryGetValue(monitor, out var full) ? full.Count(IsZoomed) : 0)}, широких {Loose.Count(l => l.Value == monitor)}: "
+            + string.Join(" ", windows.Zip(cells, (h, c) => $"{ClassOf(h)} {c.Width}×{c.Height}" + (Least.TryGetValue(h, out var l) && l.W > 200 ? $" (мин. {l.W}×{l.H})" : ""))));
+        if (line == Described.GetValueOrDefault(monitor)) return;
+        Described[monitor] = line;
+        Log.Write(line);
     }
 
     /// <summary>Равные колонки (vertical = true) или ряды.</summary>

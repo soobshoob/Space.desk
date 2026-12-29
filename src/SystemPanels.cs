@@ -456,6 +456,7 @@ internal sealed class ClockPopup : GlassPopup
         panel.Children.Add(Ui.Text(date.Length > 0 ? char.ToUpper(date[0]) + date.Substring(1) : date, 14, false, 0.75));
         var calendar = new CalendarView
         {
+            Language = L.English ? "en-GB" : "uk-UA",
             SelectionMode = CalendarViewSelectionMode.None,
             IsTodayHighlighted = true,
             Background = Ui.Clear,

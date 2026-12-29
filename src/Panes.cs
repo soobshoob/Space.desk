@@ -386,7 +386,7 @@ internal static class Panes
     public static Pane Calendar(bool dark)
     {
         Ui.Dark = dark;
-        var view = new CalendarView { SelectionMode = CalendarViewSelectionMode.None, IsTodayHighlighted = true, Background = Ui.Clear, BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, Height = 372 };
+        var view = new CalendarView { Language = L.English ? "en-GB" : "uk-UA", SelectionMode = CalendarViewSelectionMode.None, IsTodayHighlighted = true, Background = Ui.Clear, BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, Height = 372 };
         return new Pane(view, () => { });
     }
 }

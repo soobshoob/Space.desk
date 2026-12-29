@@ -384,7 +384,7 @@ internal sealed class SettingsPopup : GlassPopup
             ("\uE790", L.T("Вид"), 0), ("\uE8A1", L.T("Полоса"), 1), ("\uE7C4", L.T("Окна и док"), 2), ("\uE91B", L.T("Заставка"), 4), ("\uE767", L.T("Звуки"), 6), ("\uE770", L.T("Система"), 3), ("\uE897", L.T("Справка"), 5),
         };
         var outer = new Grid { Padding = new Thickness(12, 14, 16, 16), ColumnSpacing = 16 };
-        outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(148 * Ui.Scale) });
+        outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(166 * Ui.Scale) });
         outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var nav = new StackPanel { Spacing = 3 };
         foreach (var (glyph, title, tab) in sections)
@@ -662,7 +662,7 @@ internal sealed class SettingsPopup : GlassPopup
             panel.Children.Add(info);
         }
 
-        Present(outer, 676, 480, (w, h) => Below(_anchor, w, h), dark);
+        Present(outer, 694, 480, (w, h) => Below(_anchor, w, h), dark);
     }
 }
 
@@ -758,9 +758,11 @@ internal sealed class SearchBox
     private Grid? _row;
     private int _menu = -1; // строка, под которой раскрыто меню действий
 
-    public SearchBox(string placeholder)
+    private readonly Func<string> _placeholder; // спрашиваем при каждом открытии: язык могли сменить
+
+    public SearchBox(Func<string> placeholder)
     {
-        Input.PlaceholderText = placeholder;
+        _placeholder = placeholder;
         Ui.Plain(Input);
         Input.TextChanged += async (_, _) => await RunAsync();
         Input.PreviewKeyDown += OnKey;
@@ -769,6 +771,7 @@ internal sealed class SearchBox
     public void Reset()
     {
         _cancel?.Cancel();
+        Input.PlaceholderText = _placeholder();
         Input.Text = "";
         Items = new();
         Selected = 0;
@@ -1021,7 +1024,7 @@ internal sealed class SpotlightPopup : GlassPopup
     private bool _previewOn;
     private string? _previewPath;
     private int _previewToken;
-    private readonly SearchBox _search = new(L.T("Программы, файлы, папки"));
+    private readonly SearchBox _search = new(() => L.T("Программы, файлы, папки"));
     private readonly StackPanel _panel = new();
     private readonly Border _resultsArea = new() { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(10, 8, 10, 6) };
     private static string _hintText => L.T("Enter: открыть    Ctrl+Enter: в папке    f файл    > команда    w погода    wifi    g, ai, yt + запрос");
@@ -1378,6 +1381,7 @@ internal sealed class LaunchpadPopup : GlassPopup
         Grid.SetRow(_dots, 2);
         root.Children.Add(_dots);
 
+        _input.PlaceholderText = L.T("Поиск");
         _input.Text = "";
         Fill();
         PresentFixed(root, screen, dark);
@@ -1481,7 +1485,7 @@ internal sealed class LaunchpadPopup : GlassPopup
 internal sealed class StartPopup : GlassPopup
 {
     private const double Width = 372;
-    private readonly SearchBox _search = new(L.T("Поиск"));
+    private readonly SearchBox _search = new(() => L.T("Поиск"));
     private readonly StackPanel _panel = new() { Spacing = 10, Padding = new Thickness(14) };
     private readonly StackPanel _home = new() { Spacing = 10 };
     private RECT _dock;

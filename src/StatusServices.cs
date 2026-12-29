@@ -123,12 +123,12 @@ internal static class AiStatus
             list.Add(new AgentInfo
             {
                 Name = name,
-                Project = "приложение",
+                Project = L.T("приложение"),
                 Working = working,
-                State = working ? "Работает" : "Ожидает",
-                Short = working ? "идёт работа" : "ожидает",
-                Now = working ? "Приложение сейчас активно работает." : "Заметной активности нет.",
-                Meta = $"Оценка по нагрузке на процессор ({share * 100:0} % ядра): приложение не сообщает, что именно делает агент.",
+                State = working ? L.T("Работает") : L.T("Ожидает"),
+                Short = working ? L.T("идёт работа") : L.T("ожидает"),
+                Now = working ? L.T("Приложение сейчас активно работает.") : L.T("Заметной активности нет."),
+                Meta = string.Format(L.T("Оценка по нагрузке на процессор ({0} % ядра): приложение не сообщает, что именно делает агент."), (share * 100).ToString("0")),
                 Window = window?.Hwnd ?? IntPtr.Zero,
             });
         }
@@ -242,7 +242,7 @@ internal static class AiStatus
                             }
                             catch { }
                         }
-                        Step(info, at, detail.Length > 0 ? "Команда: " + detail : "Вызов: " + Str(payload, "name"));
+                        Step(info, at, detail.Length > 0 ? L.T("Команда: ") + detail : L.T("Вызов: ") + Str(payload, "name"));
                     }
                     else if (payloadType == "agent_message")
                     {
@@ -269,10 +269,10 @@ internal static class AiStatus
         info.Working = idle < 25;
         info.Project = info.Folder.Length > 0 ? Path.GetFileName(info.Folder.TrimEnd('\\', '/')) : (file.Directory?.Name ?? "");
         if (info.Log.Count > 0 && (info.Working || info.Now.Length == 0)) info.Now = info.Log[^1].text;
-        if (info.Working) { info.State = "Работает"; info.Short = info.Log.Count > 0 ? Clean(info.Log[^1].text, 34) : "работает"; }
-        else if (lastKind == "assistant" && endTurn) { info.State = "Ждёт ответа"; info.Short = "ждёт ответа"; }
-        else { info.State = "Пауза"; info.Short = "нет активности " + Math.Max(1, (int)(idle / 60)) + " мин"; }
-        info.Meta = "Последняя запись в " + file.LastWriteTime.ToString("HH:mm");
+        if (info.Working) { info.State = L.T("Работает"); info.Short = info.Log.Count > 0 ? Clean(info.Log[^1].text, 34) : L.T("работает"); }
+        else if (lastKind == "assistant" && endTurn) { info.State = L.T("Ждёт ответа"); info.Short = L.T("ждёт ответа"); }
+        else { info.State = L.T("Пауза"); info.Short = L.T("нет активности ") + Math.Max(1, (int)(idle / 60)) + L.T(" мин"); }
+        info.Meta = L.T("Последняя запись в ") + file.LastWriteTime.ToString("HH:mm");
         if (info.Log.Count > 3) info.Log = info.Log.GetRange(info.Log.Count - 3, 3);
         return info;
     }
@@ -292,14 +292,14 @@ internal static class AiStatus
         string Arg(string key) => input.ValueKind == JsonValueKind.Object ? Clean(Str(input, key), 70) : "";
         return tool switch
         {
-            "Edit" or "MultiEdit" or "Write" or "NotebookEdit" => "Правит " + fileName,
-            "Read" => "Читает " + fileName,
-            "Bash" or "PowerShell" => "Команда: " + (Arg("description").Length > 0 ? Arg("description") : Arg("command")),
-            "Grep" or "Glob" => "Ищет: " + Arg("pattern"),
-            "Task" or "Agent" => "Запускает помощника: " + Arg("description"),
-            "WebSearch" => "Ищет в сети: " + Arg("query"),
-            "WebFetch" => "Читает страницу",
-            "TodoWrite" or "TaskCreate" or "TaskUpdate" => "Обновляет список задач",
+            "Edit" or "MultiEdit" or "Write" or "NotebookEdit" => L.T("Правит ") + fileName,
+            "Read" => L.T("Читает ") + fileName,
+            "Bash" or "PowerShell" => L.T("Команда: ") + (Arg("description").Length > 0 ? Arg("description") : Arg("command")),
+            "Grep" or "Glob" => L.T("Ищет: ") + Arg("pattern"),
+            "Task" or "Agent" => L.T("Запускает помощника: ") + Arg("description"),
+            "WebSearch" => L.T("Ищет в сети: ") + Arg("query"),
+            "WebFetch" => L.T("Читает страницу"),
+            "TodoWrite" or "TaskCreate" or "TaskUpdate" => L.T("Обновляет список задач"),
             "" => "",
             _ => tool,
         };

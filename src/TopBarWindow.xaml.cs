@@ -139,6 +139,9 @@ public sealed partial class TopBarWindow : Window
             _tick++;
             Foreground.Update(_monitor);
             Taskbar.KeepHidden();
+            // Сменили разрешение экрана: полоса и док занимают место заново.
+            RECT screen = MonitorOf(_hwnd).rcMonitor;
+            if (_tick % 4 == 3 && (screen.Width != _monitor.Width || screen.Height != _monitor.Height)) { Log.Write($"Экран: {screen.Width}×{screen.Height}"); App.ApplySettings(); }
 
             // В полноэкранном режиме полоса не показывается.
             if (Foreground.IsFullscreen != _hiddenForFullscreen)
