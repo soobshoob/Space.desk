@@ -161,6 +161,9 @@ internal static class Toasts
     {
         // «Ножницы» присылают уведомление о снимке без звука: звук играет оболочка (настраивается в «Звуках», как остальные).
         if (toast.Aumid.Contains("ScreenSketch", StringComparison.OrdinalIgnoreCase)) Sounds.Play("shot");
+        NotifyLog.Add(toast);
+        // У «капли» уведомление показывает само центральное поле: оно вырастает под его размер. У пилюли — карточки, как раньше.
+        if (TopBarWindow.NotchLook && App.TopBar?.ShowToast(toast) == true) return;
         try
         {
             foreach (ToastCard extra in Cards.Where(c => !c.Leaving).Skip(MaxCards - 1).ToList()) extra.Leave(1, 0);

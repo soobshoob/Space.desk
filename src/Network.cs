@@ -170,7 +170,7 @@ internal sealed class NetworkPage
         double top = Math.Max(100 * 1024, line.Max());
         var box = new StackPanel { Spacing = 2 };
         box.Children.Add(SystemPage.Line(name, arrow + SystemInfo.Rate(rate), 13, true));
-        box.Children.Add(SystemPage.Chart(line.Select(v => v < 0 ? -1 : 89 * v / top).ToArray(), _dark));
+        box.Children.Add(SystemPage.Chart(line.Select(v => v < 0 ? -1 : 89 * v / top).ToArray(), _dark, arrow.Contains('↓') ? "down" : "up"));
         box.Children.Add(SystemPage.Small(L.T("максимум за минуту ") + SystemInfo.Rate(Math.Max(0, line.Max()))));
         return box;
     }

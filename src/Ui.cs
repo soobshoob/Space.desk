@@ -26,6 +26,21 @@ internal static class Ui
     public static SolidColorBrush Press => new(Dark ? Color.FromArgb(0x24, 255, 255, 255) : Color.FromArgb(0x1C, 20, 22, 26));
     public static SolidColorBrush Line => new(Dark ? Color.FromArgb(0x30, 255, 255, 255) : Color.FromArgb(0x26, 20, 22, 26));
     public static SolidColorBrush Clear => new(Colors.Transparent);
+    private static readonly Color[] Accents =
+    {
+        Color.FromArgb(255, 0x4D, 0xA3, 0xFF), Color.FromArgb(255, 0xB9, 0x7B, 0xFF), Color.FromArgb(255, 0x3D, 0xDC, 0x84), Color.FromArgb(255, 0xFF, 0xB0, 0x2E),
+        Color.FromArgb(255, 0xFF, 0x6B, 0x6B), Color.FromArgb(255, 0x2E, 0xD3, 0xC6), Color.FromArgb(255, 0xFF, 0x7A, 0xC6), Color.FromArgb(255, 0xFF, 0xD6, 0x4D),
+    };
+
+    /// <summary>Цветной акцент по имени (у одного имени цвет всегда один). null — цвета в настройках выключены.</summary>
+    public static SolidColorBrush? Accent(string key)
+    {
+        if (!App.Settings.Colorful) return null;
+        int index = key switch { "cpu" => 0, "ram" => 1, "down" => 2, "up" => 3, "calendar" => 4, "clipboard" => 5, "notify" => 6, "weather" => 7, "music" => 2, "shelf" => 3, "network" => 2, "system" => 0, _ => -1 };
+        if (index < 0) { int hash = 0; foreach (char c in key) hash = hash * 31 + c; index = (hash & 0x7FFFFFFF) % Accents.Length; }
+        return new SolidColorBrush(Accents[index]);
+    }
+
     public static SolidColorBrush Ink(bool dark) => new(dark ? Color.FromArgb(255, 0xEC, 0xED, 0xED) : Color.FromArgb(255, 0x17, 0x18, 0x1A));
     public static SolidColorBrush Paper(bool dark) => new(dark ? Color.FromArgb(255, 0x1B, 0x1C, 0x1F) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
     public static SolidColorBrush Warn(bool dark) => new(dark ? Color.FromArgb(255, 0xF2, 0xA2, 0x5C) : Color.FromArgb(255, 0xB4, 0x50, 0x0A));

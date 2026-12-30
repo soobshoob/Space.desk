@@ -512,17 +512,17 @@ internal sealed class SystemPage
     {
         var box = new StackPanel { Spacing = 2 };
         box.Children.Add(Line(name, value, 13, true));
-        box.Children.Add(Chart(history, dark));
+        box.Children.Add(Chart(history, dark, name));
         box.Children.Add(Small(first));
         box.Children.Add(Small(second));
         return box;
     }
 
     /// <summary>График за последнюю минуту: линия и лёгкая заливка под ней. Шкала всегда от 0 до 100 %.</summary>
-    internal static Grid Chart(double[] history, bool dark)
+    internal static Grid Chart(double[] history, bool dark, string accent = "")
     {
         const double width = 100;
-        Brush color = history[^1] >= 90 ? Ui.Warn(dark) : Ui.Ink(dark);
+        Brush color = history[^1] >= 90 ? Ui.Warn(dark) : accent.Length > 0 && Ui.Accent(accent) is { } tint ? tint : Ui.Ink(dark);
         var line = new PointCollection();
         var fill = new PointCollection();
         for (int i = 0; i < history.Length; i++)

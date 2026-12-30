@@ -70,6 +70,8 @@ internal static class ClipHistory
 
     public static readonly List<ClipItem> Items = new();
     public static event Action? Changed;
+    /// <summary>Человек что-то скопировал (не оболочка вернула запись в буфер).</summary>
+    public static event Action<ClipItem>? Copied;
     private static uint _sequence;
     private static IntPtr _foreign;
     private static DispatcherTimer? _timer;
@@ -170,6 +172,7 @@ internal static class ClipHistory
         foreach (ClipItem extra in Items.Where(i => i.Kind == ClipKind.Image).Skip(MaxImages).ToList()) Items.Remove(extra);
         if (Items.Count > MaxItems) Items.RemoveRange(MaxItems, Items.Count - MaxItems);
         Changed?.Invoke();
+        if (_timer != null) Copied?.Invoke(item);
     }
 
     public static void Remove(ClipItem item) { Items.Remove(item); Changed?.Invoke(); }

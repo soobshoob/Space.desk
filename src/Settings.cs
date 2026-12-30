@@ -14,6 +14,10 @@ public sealed class Settings
     public string? SpotTheme { get; set; }            // поиск, уведомления: те же значения; null — как у дока (до версии 1.11)
     public int DockGap { get; set; } = 14;            // «оставлять место»: расстояние от окон до дока
     [System.Text.Json.Serialization.JsonIgnore] public string CenterTheme => SpotTheme ?? DockTheme;
+    public List<TileSpec>? NotchTiles { get; set; }    // плитки «Главной»; null — набор по умолчанию
+    public int NotchRows { get; set; } = 4;            // рядов клеток на «Главной» (4–6)
+    public bool Colorful { get; set; }                 // цветные акценты в центральном поле: значки, цифры, графики
+    public bool Lyrics { get; set; } = true;           // искать текст играющей песни в lrclib.net
     public string IslandLook { get; set; } = "notch";  // центральное поле: notch — чёрная «капля» от края экрана, pill — пилюля в цвет полосы
     public List<string> Shelf { get; set; } = new();   // полка: пути файлов и папок
     public string SpotKey { get; set; } = "Alt+Space"; // чем открывается быстрый поиск

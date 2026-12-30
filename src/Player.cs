@@ -62,6 +62,22 @@ internal static class Media
     public static event Action? Changed;
     public static void Notify() => Changed?.Invoke();
 
+    /// <summary>Где сейчас песня и сколько она длится — как это сообщает Windows сам плеер.</summary>
+    public static (TimeSpan position, TimeSpan length) Timeline()
+    {
+        try
+        {
+            var t = _session?.GetTimelineProperties();
+            if (t == null) return default;
+            TimeSpan position = t.Position, since = DateTimeOffset.Now - t.LastUpdatedTime, length = t.EndTime - t.StartTime;
+            if (Playing && since > TimeSpan.Zero && since < TimeSpan.FromHours(3)) position += since; // плеер сообщает позицию изредка
+            if (position < TimeSpan.Zero) position = TimeSpan.Zero;
+            if (length > TimeSpan.Zero && position > length) position = length;
+            return (position, length);
+        }
+        catch { return default; }
+    }
+
     public static async Task UpdateAsync()
     {
         if (_busy) { _again = true; return; }

@@ -558,8 +558,7 @@ internal static class BarCommands
 
     private static void Island(int mode)
     {
-        App.TopBar?.SetIslandMode(mode);
-        App.TopBar?.DebugOpen("ai");
+        App.TopBar?.OpenPage(mode);
     }
 
     private static void Cities(List<SearchResult> rows, string name, CancellationToken cancel)

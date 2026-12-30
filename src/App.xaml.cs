@@ -146,6 +146,7 @@ public partial class App : Application
         Sounds.Start();
         Updater.Start();
         ClipHistory.Start();
+        DeviceWatch.Start();
         Shelf.Start();
 
         // Обои по времени суток: проверяем раз в минуту
