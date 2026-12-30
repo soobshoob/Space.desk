@@ -346,7 +346,9 @@ internal static class Tiler
             bool rigid = (style & WS_THICKFRAME) == 0;
             if (rigid && ((style & WS_MAXIMIZEBOX) == 0 || bounds.Width < 700 * ScaleOf(monitor))) continue;
             bool wide = rigid || IsWide(w.Key, w.ExePath);
-            if (!portrait && (wide || (Least.TryGetValue(w.Hwnd, out var least) && least.Monitor == monitor && least.W > info.rcWork.Width / 2 + Slack)))
+            // Свободными остаются только программы, которым нужна вся ширина. Окно, которому просто тесно в половине экрана,
+            // раскладывается со всеми: ему достаётся ячейка пошире (см. Shift), иначе оно повисало где попало, даже за краем экрана.
+            if (!portrait && wide)
             {
                 Loose[w.Hwnd] = monitor;
                 continue;
@@ -537,6 +539,7 @@ internal static class Tiler
         for (int count = plain.Count; count >= 1; count--)
         {
             List<RECT> cells = Scheme(rest, count, mode, gap, portrait);
+            if (!portrait) Shift(cells, plain, rest, gap, monitor);
             bool fits = cells.All(c => c.Width >= minW - 1 && c.Height >= minH - 1);
             for (int i = 0; fits && i < plain.Count; i++)
                 if (Least.TryGetValue(plain[i], out var least))
@@ -549,6 +552,34 @@ internal static class Tiler
             break;
         }
         return windows.Select(h => result[h]).ToList();
+    }
+
+    /// <summary>
+    /// Раскладка из двух колонок, а одному из окон половины мало (у него большой минимальный размер): двигаем границу между
+    /// колонками, если при этом хватает места и окнам второй колонки. Не хватает — ничего не меняем, решит общий расчёт.
+    /// </summary>
+    private static void Shift(List<RECT> cells, List<IntPtr> plain, RECT area, int gap, IntPtr monitor)
+    {
+        int split = cells.Where(c => c.Left > area.Left).Select(c => c.Left).DefaultIfEmpty(0).Min();
+        if (split == 0) return;
+        bool IsLeft(RECT c) => c.Left == area.Left && c.Right == split - gap;
+        bool IsRight(RECT c) => c.Left == split && c.Right == area.Right;
+        if (cells.Any(c => !IsLeft(c) && !IsRight(c))) return;
+        int needLeft = 0, needRight = 0;
+        for (int i = 0; i < plain.Count; i++)
+        {
+            if (!Least.TryGetValue(plain[i], out var least) || least.Monitor != monitor) continue;
+            if (IsLeft(cells[Math.Min(i, cells.Count - 1)])) needLeft = Math.Max(needLeft, least.W); else needRight = Math.Max(needRight, least.W);
+        }
+        int left = split - gap - area.Left, right = area.Right - split;
+        if ((needLeft <= left && needRight <= right) || needLeft + needRight + gap > area.Width) return;
+        int delta = needLeft > left ? needLeft - left : -(needRight - right);
+        for (int i = 0; i < cells.Count; i++)
+        {
+            RECT c = cells[i];
+            if (IsLeft(c)) c.Right += delta; else c.Left += delta;
+            cells[i] = c;
+        }
     }
 
     private static List<RECT> Scheme(RECT area, int count, string mode, int gap, bool portrait)
