@@ -820,14 +820,17 @@ internal sealed class PreviewPopup : GlassPopup
             _thumbnails.Add(thumbnail);
             DwmQueryThumbnailSourceSize(thumbnail, out SIZE source);
             double areaW = (TileWidth - 12) * scale, areaH = (ThumbHeight - 8) * scale;
-            double k = source.cx > 0 && source.cy > 0 ? Math.Min(areaW / source.cx, areaH / source.cy) : 1;
-            int tw = (int)Math.Max(1, source.cx * k), th = (int)Math.Max(1, source.cy * k);
+            // Окно вписывается по ширине. Высокое (портретное) показываем с верха, сколько войдёт, а не уменьшаем целиком до узкой полоски.
+            double k = source.cx > 0 && source.cy > 0 ? areaW / source.cx : 1;
+            bool tall = source.cy * k > areaH;
+            int tw = (int)Math.Max(1, source.cx * k), th = (int)Math.Max(1, tall ? areaH : source.cy * k);
             int left = (int)((Pad + i * (TileWidth + Gap) + 6) * scale + (areaW - tw) / 2);
             int top = (int)((Pad + TitleHeight) * scale + (areaH - th) / 2);
             var properties = new THUMBNAIL
             {
-                dwFlags = 0x1 | 0x4 | 0x8, // место, непрозрачность, видимость
+                dwFlags = 0x1 | 0x4 | 0x8 | (tall ? 0x2u : 0), // место, непрозрачность, видимость и, для высокого окна, какая его часть
                 rcDestination = new RECT { Left = left, Top = top, Right = left + tw, Bottom = top + th },
+                rcSource = new RECT { Left = 0, Top = 0, Right = source.cx, Bottom = (int)Math.Max(1, areaH / k) },
                 opacity = 255,
                 fVisible = true,
             };
