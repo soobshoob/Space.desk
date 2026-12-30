@@ -14,13 +14,15 @@ public sealed class Settings
     public string? SpotTheme { get; set; }            // поиск, уведомления: те же значения; null — как у дока (до версии 1.11)
     public int DockGap { get; set; } = 14;            // «оставлять место»: расстояние от окон до дока
     [System.Text.Json.Serialization.JsonIgnore] public string CenterTheme => SpotTheme ?? DockTheme;
+    public string IslandLook { get; set; } = "notch";  // центральное поле: notch — чёрная «капля» от края экрана, pill — пилюля в цвет полосы
+    public List<string> Shelf { get; set; } = new();   // полка: пути файлов и папок
     public string SpotKey { get; set; } = "Alt+Space"; // чем открывается быстрый поиск
     public Dictionary<string, string> CommandNames { get; set; } = new(); // свои названия команд поиска: команда → слова через пробел
     public string DockMode { get; set; } = "smart";  // smart | always | reserve | top
     public bool HideTaskbar { get; set; } = true;
     public int Version { get; set; } = 0;
     public int Transparency { get; set; } = 70;      // 0 — плотное стекло, 100 — почти прозрачное
-    public int IslandMode { get; set; } = 0;         // 0 — ИИ, 1 — система, 2 — музыка
+    public int IslandMode { get; set; } = 0;         // 0 — система, 1 — сеть, 2 — музыка, 3 — погода, 4 — буфер, 5 — полка
     public bool PinnedImported { get; set; } = false;
     public System.Collections.Generic.List<string>? WindowsStartPins { get; set; } = null;   // что было закреплено в «Пуске» Windows; null — ещё не смотрели
     public string BatteryStyle { get; set; } = "inside";            // inside — число внутри значка, beside — рядом, icon — только значок

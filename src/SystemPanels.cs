@@ -765,7 +765,12 @@ internal sealed class NotchView
     private SystemPage? _system;
     private NetworkPage? _network;
     private WeatherPage? _weather;
-    private static readonly int[] Order = { 0, 1, 3, 2 }; // Система, Сеть, Погода, Музыка
+    private static readonly int[] Order = { 0, 1, 3, 2, 4, 5 }; // Система, Сеть, Погода, Музыка, Буфер, Полка
+    private ClipPage? _clip;
+    private ShelfPage? _shelf;
+
+    /// <summary>Перейти на вид, когда панель уже открыта.</summary>
+    public void Jump(int mode) => Go(mode);
 
     public FrameworkElement Root => _root;
 
@@ -788,6 +793,8 @@ internal sealed class NotchView
         _root.Children.Add(_footer);
 
         Media.Changed += () => { if (App.TopBar?.NotchOpen == true) _music?.Update(); };
+        ClipHistory.Changed += () => { if (App.TopBar?.NotchOpen == true) _clip?.Update(); };
+        Shelf.Changed += () => { if (App.TopBar?.NotchOpen == true) _shelf?.Update(); };
 
         // Лента остановилась на другой странице — это и есть новый вид центрального поля.
         _scroll.ViewChanged += (_, e) =>
@@ -812,11 +819,31 @@ internal sealed class NotchView
         }), true);
     }
 
+    private DispatcherTimer? _snapBack;
+
+    /// <summary>
+    /// Ставит ленту на страницу. Лента «липнет» к страницам по одной, и из-за этого переход через несколько страниц
+    /// останавливался на соседней: на время перехода прилипание снимается.
+    /// </summary>
+    private void ScrollTo(int index, bool instant)
+    {
+        _scroll.HorizontalSnapPointsType = SnapPointsType.None;
+        _scroll.ChangeView(index * Width, null, null, instant);
+        if (_snapBack == null)
+        {
+            _snapBack = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _snapBack.Tick += (_, _) => { _snapBack!.Stop(); _scroll.HorizontalSnapPointsType = SnapPointsType.MandatorySingle; };
+        }
+        _snapBack.Stop();
+        _snapBack.Start();
+    }
+
     private void Go(int mode)
     {
         App.TopBar?.SetIslandMode(mode);
         Refresh();
-        _scroll.ChangeView(Array.IndexOf(Order, mode) * Width, null, null, false); // плавно
+        int from = (int)Math.Round(_scroll.HorizontalOffset / Width), to = Array.IndexOf(Order, mode);
+        ScrollTo(to, Math.Abs(to - from) > 1); // к соседнему виду лента едет плавно, через несколько — встаёт сразу
     }
 
     /// <summary>Подготовка к показу: тема, свежие данные, лента на текущем виде.</summary>
@@ -835,6 +862,10 @@ internal sealed class NotchView
         Set(1, _network.Root);
         _weather = new WeatherPage(dark);
         Set(3, _weather.Root);
+        _clip = new ClipPage(dark);
+        Set(4, _clip.Root);
+        _shelf = new ShelfPage(dark);
+        Set(5, _shelf.Root);
         Refresh();
         int mode = Math.Clamp(App.Settings.IslandMode, 0, TopBarWindow.ModeCount - 1);
         // Ленту можно прокрутить только после разметки: ставим её на текущий вид чуть позже и до тех пор не слушаем её.
@@ -844,7 +875,7 @@ internal sealed class NotchView
         {
             once.Stop();
             _scroll.UpdateLayout();
-            _scroll.ChangeView(Array.IndexOf(Order, Math.Clamp(App.Settings.IslandMode, 0, TopBarWindow.ModeCount - 1)) * Width, null, null, true);
+            ScrollTo(Array.IndexOf(Order, Math.Clamp(App.Settings.IslandMode, 0, TopBarWindow.ModeCount - 1)), true);
             _ready = true;
         };
         once.Start();
@@ -882,7 +913,7 @@ internal sealed class NotchView
         _title.Text = TopBarWindow.ModeNames[mode].ToUpperInvariant();
         _title.Foreground = Ui.Ink(_dark);
         string[] names = TopBarWindow.ModeNames;
-        _footer.Child = Ui.Seg(new[] { (names[0], 0), (names[1], 1), (names[3], 3), (names[2], 2) }, mode, _dark, Go, stretch: true);
+        _footer.Child = Ui.Seg(Order.Select(m => (names[m], m)).ToArray(), mode, _dark, Go, stretch: true);
     }
 }
 

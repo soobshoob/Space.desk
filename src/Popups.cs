@@ -507,6 +507,7 @@ internal sealed class SettingsPopup : GlassPopup
             panel.Children.Add(Group(Row(L.T("Город для погоды"), city)));
             panel.Children.Add(Group(
                 Row(L.T("Часы"), Ui.Seg(new[] { (L.T("Справа"), "right"), (L.T("В центре"), "center") }, s.ClockPlace, dark, v => Change(() => s.ClockPlace = v))),
+                Row(L.T("Центральное поле"), Ui.Seg(new[] { (L.T("Капля"), "notch"), (L.T("Пилюля"), "pill") }, s.IslandLook == "pill" ? "pill" : "notch", dark, v => Change(() => s.IslandLook = v)), L.T("Капля — чёрная, от верхнего края экрана; пилюля — в цвет полосы.")),
                 Wide(L.T("Формат даты и времени"), formats)));
         }
         else if (_tab == 2)
@@ -586,7 +587,8 @@ internal sealed class SettingsPopup : GlassPopup
                 {
                     (L.T("Правая кнопка по значку"), L.T("закрепить, открепить, закрыть, завершить принудительно")),
                     (L.T("Наведение на значок"), L.T("миниатюры окон программы")),
-                    (L.T("Центр полосы"), L.T("наведите — раскроется: система, сеть, погода, музыка")),
+                    (L.T("Центр полосы"), L.T("наведите — раскроется: система, сеть, погода, музыка, буфер обмена, полка для файлов")),
+                    (L.T("Полка"), L.T("перетащите файл на центр полосы — он останется под рукой; потом тяните его оттуда в любую программу")),
                     (L.T("Плеер в центре полосы"), L.T("пробел — пауза; два пальца вверх или вниз — другой источник музыки")),
                     (L.T("Заметка"), L.T("новая заметка; правая кнопка — показать все заметки поверх окон")),
                 }),
@@ -610,7 +612,7 @@ internal sealed class SettingsPopup : GlassPopup
                     ("weather", L.T("Погода")), ("wifi", "Wi-Fi"), ("bluetooth", "Bluetooth"), ("network", L.T("Сеть") + ", VPN"), ("system", L.T("Система")),
                     ("music", L.T("Плеер")), ("volume", L.T("Громкость")), ("light", L.T("Яркость")), ("awake", L.T("Не засыпать")), ("sleep", L.T("Сон и экран")),
                     ("lid", L.T("Крышка")), ("quiet", L.T("Не беспокоить")), ("calendar", L.T("Календарь")), ("language", L.T("Язык ввода")), ("tray", L.T("Скрытые значки")),
-                    ("shell", "Space.desk"), ("update", L.T("Обновление")), ("profile", L.T("Профиль")),
+                    ("shell", "Space.desk"), ("update", L.T("Обновление")), ("clipboard", L.T("Буфер")), ("shelf", L.T("Полка")), ("profile", L.T("Профиль")),
                 };
                 foreach (var (id, title) in commands)
                 {

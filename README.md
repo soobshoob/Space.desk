@@ -66,6 +66,13 @@ Two things live outside the shell:
 
 **Touchpad.** Two fingers up on the desktop opens all programs, two fingers down closes them.
 
+## The centre of the bar: clipboard and shelf
+
+The centre field of the bar is a black notch hanging from the top edge of the screen; on hover it grows into a panel with pages: system, network, weather, music, clipboard and shelf. Settings → Bar → "Centre field" switches it back to a pill in the colour of the bar.
+
+- **Clipboard** keeps the last 30 things you copied (text, files, pictures). Click one to paste it into the window you were working in. The history lives in memory only: nothing is written to disk, it is empty after a restart, and entries that programs mark as not for history (password managers do) are skipped.
+- **Shelf** holds files and folders you drop on the centre of the bar. They stay where they are; the shelf only remembers the paths. Drag them from the shelf into any program, one by one or all at once.
+
 ## Updates
 
 Once a day the program asks GitHub for the number of the latest version (`api.github.com`, the public page of this repository). It sends nothing about you or your files; GitHub sees your IP address, as any website does. When a new version is out, a notice appears at the top: **Update** downloads the installer into `%LOCALAPPDATA%\Space.desk-update`, checks its size and SHA-256 against what GitHub publishes, puts the Windows taskbar back, installs the version over the old one and opens the shell again. Settings, notes and the start-with-Windows choice stay as they were, and the installer is deleted afterwards. **Later** or a swipe hides the notice for a day; it never shows over full-screen programs.

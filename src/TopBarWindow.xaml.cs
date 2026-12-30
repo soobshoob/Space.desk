@@ -101,8 +101,8 @@ public sealed partial class TopBarWindow : Window
         ClockButton.Visibility = clockCenter ? Visibility.Collapsed : Visibility.Visible;
         ClockCenterButton.Visibility = clockCenter ? Visibility.Visible : Visibility.Collapsed;
         _batterySignature = "";
-        Island.Height = s.Compact ? 22 : 28;
-        Island.CornerRadius = new CornerRadius(s.Compact ? 11 : 14);
+        StyleIsland();
+        HookIsland();
         UpdateAvatar();
 
         _rect = _appBar.Reserve(ABE_TOP, _monitor, height);
@@ -202,7 +202,7 @@ public sealed partial class TopBarWindow : Window
         if (dark == _dark && !force) return;
         _dark = dark;
         Root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
-        NotchHost.RequestedTheme = Root.RequestedTheme;
+        NotchHost.RequestedTheme = NotchLook ? ElementTheme.Dark : Root.RequestedTheme;
         CloseNotch();
         _glass.SetDark(dark);
         UpdateAvatar();
@@ -399,8 +399,68 @@ public sealed partial class TopBarWindow : Window
 
     // ---------- центральное поле ----------
 
-    internal const int ModeCount = 4;
-    internal static string[] ModeNames => new[] { L.T("Система"), L.T("Сеть"), L.T("Музыка"), L.T("Погода") };
+    internal const int ModeCount = 6;
+    internal static string[] ModeNames => new[] { L.T("Система"), L.T("Сеть"), L.T("Музыка"), L.T("Погода"), L.T("Буфер"), L.T("Полка") };
+
+    /// <summary>Центральное поле — чёрная «капля» от верхнего края экрана (иначе пилюля в цвет полосы).</summary>
+    internal static bool NotchLook => App.Settings.IslandLook != "pill";
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush Black = new(Windows.UI.Color.FromArgb(255, 0, 0, 0));
+    private Microsoft.UI.Xaml.Media.Brush? _pillBrush;
+
+    private void StyleIsland()
+    {
+        Settings s = App.Settings;
+        _pillBrush ??= Island.Background;
+        if (NotchLook)
+        {
+            double radius = s.Compact ? 11 : 14;
+            Island.Height = Root.Height;
+            Island.CornerRadius = new CornerRadius(0, 0, radius, radius);
+            Island.Background = Black;
+            Island.RequestedTheme = ElementTheme.Dark;
+            Island.Padding = new Thickness(8, 0, 8, 0);
+        }
+        else
+        {
+            Island.Height = s.Compact ? 22 : 28;
+            Island.CornerRadius = new CornerRadius(s.Compact ? 11 : 14);
+            Island.Background = _pillBrush;
+            Island.RequestedTheme = ElementTheme.Default;
+            Island.Padding = new Thickness(4, 0, 4, 0);
+        }
+    }
+
+    private bool _islandHooked;
+
+    private void HookIsland()
+    {
+        if (_islandHooked) return;
+        _islandHooked = true;
+        // Файл несут к полосе: панель раскрывается на «Полке», бросить можно и прямо на поле, и в раскрытую панель.
+        var later = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        later.Tick += (_, _) => { later.Stop(); Shelf.Catch(_hwnd, ShelfHit); };
+        later.Start();
+        ClipHistory.Changed += () => { if (App.Settings.IslandMode == 4) RenderIsland(force: false); };
+        Shelf.Changed += () => { if (App.Settings.IslandMode == 5) RenderIsland(force: false); };
+    }
+
+    /// <summary>Точка экрана над центральным полем или раскрытой панелью: сюда можно бросить файл на полку.</summary>
+    private bool ShelfHit(int x, int y)
+    {
+        if (_hiddenForFullscreen) return false;
+        RECT island = Anchor(Island);
+        bool over = x >= island.Left && x <= island.Right && y >= _rect.Top && y <= _rect.Bottom;
+        if (_notchOpen) over |= x >= _notchRect.Left && x <= _notchRect.Right && y >= _rect.Top && y <= _notchRect.Bottom;
+        if (over && (!_notchOpen || App.Settings.IslandMode != 5)) OpenShelf();
+        if (over) _notchHold = DateTime.Now.AddSeconds(2);
+        return over;
+    }
+
+    internal void OpenShelf()
+    {
+        if (App.Settings.IslandMode != 5) SetIslandMode(5);
+        if (_notchOpen) _notch.Jump(5); else OpenNotch(true);
+    }
 
     private readonly List<Microsoft.UI.Xaml.Shapes.Rectangle> _bars = new();
     private readonly Random _random = new();
@@ -417,13 +477,16 @@ public sealed partial class TopBarWindow : Window
             0 => SystemText(),
             1 => $"↓ {SystemInfo.Rate(SystemInfo.DownRate)}    ↑ {SystemInfo.Rate(SystemInfo.UpRate)}",
             3 => Weather.Short,
+            4 => ClipHistory.Short,
+            5 => Shelf.Short,
             _ => Media.Text.Length > 0 ? (Media.Playing ? "" : "❙❙  ") + Media.Text : L.T("Сейчас ничего не играет"),
         };
-        string signature = mode + "/" + _dark + "/" + App.Settings.Compact + "/" + body + "/" + playing + "/" + Media.Text;
+        string signature = mode + "/" + _dark + "/" + App.Settings.IslandLook + "/" + App.Settings.Compact + "/" + body + "/" + playing + "/" + Media.Text;
         if (signature == _islandSignature && !force) return;
         _islandSignature = signature;
 
-        Ui.Dark = _dark;
+        bool ink = NotchLook || _dark; // на чёрной «капле» текст всегда светлый
+        Ui.Dark = ink;
         double size = App.Settings.Compact ? 12 : 13;
         IslandPanel.Children.Clear();
         _bars.Clear();
@@ -446,7 +509,7 @@ public sealed partial class TopBarWindow : Window
             var waves = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2.5, Height = 16, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
             for (int i = 0; i < 5; i++)
             {
-                var bar = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = 2.5, Height = 3, RadiusX = 1.25, RadiusY = 1.25, Fill = Ui.Ink(_dark), VerticalAlignment = VerticalAlignment.Center };
+                var bar = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = 2.5, Height = 3, RadiusX = 1.25, RadiusY = 1.25, Fill = Ui.Ink(ink), VerticalAlignment = VerticalAlignment.Center };
                 _bars.Add(bar);
                 waves.Children.Add(bar);
             }
@@ -506,15 +569,21 @@ public sealed partial class TopBarWindow : Window
         if (_notchOpen || _hiddenForFullscreen || _rect.Width == 0) return;
         _notchIsland = Anchor(Island);
         _notchTall = App.Settings.IslandMode != 2;
+        if (App.Settings.IslandMode == 5) Shelf.Prune();
         _notchHold = hold ? DateTime.Now.AddSeconds(4) : DateTime.MinValue;
         _notchOutside = DateTime.MinValue;
         NotchHost.Children.Clear();
         NotchHost.Children.Add(_notch.Root);
         NotchHost.Visibility = Visibility.Visible;
+        // «Капля» раскрывается целиком чёрной: и выпавшая панель, и часть полосы над ней.
+        NotchHost.Background = NotchLook ? Black : null;
+        NotchHost.RequestedTheme = NotchLook ? ElementTheme.Dark : Root.RequestedTheme;
+        NotchCap.Visibility = NotchLook ? Visibility.Visible : Visibility.Collapsed;
+        ClockCenterButton.RequestedTheme = NotchLook ? ElementTheme.Dark : ElementTheme.Default;
         ShapeNotch();
 
         _notchOpen = true;
-        _notch.Show(_dark);
+        _notch.Show(NotchLook || _dark);
         if (_notchTimer == null)
         {
             _notchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
@@ -534,6 +603,8 @@ public sealed partial class TopBarWindow : Window
         int x = Math.Clamp((_notchIsland.Left + _notchIsland.Right) / 2 - _rect.Left - w / 2, 0, Math.Max(0, _rect.Width - w));
         _notchRect = new RECT { Left = _rect.Left + x, Top = _rect.Bottom, Right = _rect.Left + x + w, Bottom = _rect.Bottom + h };
         NotchHost.Margin = new Thickness(x / scale, Root.Height, 0, 0);
+        NotchCap.Width = NotchView.Width;
+        NotchCap.Margin = new Thickness(x / scale - Root.Padding.Left, 0, 0, 0);
 
         // Окно полосы становится выше; форма — полоса и под ней панель со скруглёнными нижними углами.
         SetWindowPos(_hwnd, IntPtr.Zero, _rect.Left, _rect.Top, _rect.Width, _rect.Height + h, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -554,7 +625,7 @@ public sealed partial class TopBarWindow : Window
         bool Inside(RECT r) => p.X >= r.Left - pad && p.X <= r.Right + pad && p.Y >= r.Top - pad && p.Y <= r.Bottom + pad;
         bool inside = Inside(_notchRect) || Inside(_notchIsland);
         Hotkey.HoldSpace(inside && Media.Title.Length > 0);
-        if (inside || DateTime.Now < _notchHold) { _notchOutside = DateTime.MinValue; return; }
+        if (inside || Shelf.Dragging || DateTime.Now < _notchHold) { _notchOutside = DateTime.MinValue; return; }
         if (_notchOutside == DateTime.MinValue) _notchOutside = DateTime.Now;
         else if ((DateTime.Now - _notchOutside).TotalMilliseconds > 350) CloseNotch();
     }
@@ -586,6 +657,8 @@ public sealed partial class TopBarWindow : Window
         _notchTimer?.Stop();
         NotchHost.Visibility = Visibility.Collapsed;
         NotchHost.Children.Clear();
+        NotchCap.Visibility = Visibility.Collapsed;
+        ClockCenterButton.RequestedTheme = ElementTheme.Default;
         SetWindowRgn(_hwnd, IntPtr.Zero, true);
         SetWindowPos(_hwnd, IntPtr.Zero, _rect.Left, _rect.Top, _rect.Width, _rect.Height, SWP_NOZORDER | SWP_NOACTIVATE);
     }

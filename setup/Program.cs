@@ -18,7 +18,7 @@ namespace SpaceDeskSetup
     internal static class Program
     {
         private const string AppName = "Space.desk";
-        private const string Version = "1.11.0";
+        private const string Version = "1.12.0";
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Space.desk";
 

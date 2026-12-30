@@ -145,6 +145,8 @@ public partial class App : Application
         AppIcon.Apply();
         Sounds.Start();
         Updater.Start();
+        ClipHistory.Start();
+        Shelf.Start();
 
         // Обои по времени суток: проверяем раз в минуту
         // Окна оболочки нельзя сворачивать: если их свернула другая программа («свернуть все окна»,

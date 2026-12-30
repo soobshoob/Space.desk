@@ -10,6 +10,9 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
+        <!-- «капля» раскрыта: чёрная часть полосы над выпавшей панелью, вместе они — одна фигура -->
+        <Border x:Name="NotchCap" Grid.ColumnSpan="3" HorizontalAlignment="Left" Background="Black" Visibility="Collapsed" />
+
         <!-- слева: профиль и активная программа -->
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
             <Button x:Name="UserButton" Padding="3" MinWidth="0" MinHeight="0" Background="Transparent" BorderThickness="0" CornerRadius="14"
