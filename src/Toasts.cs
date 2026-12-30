@@ -37,7 +37,7 @@ internal static class Toasts
     public static void Start()
     {
         _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _poll.Tick += async (_, _) => { ToastMode.Tick(); Hint(); await PollAsync(); };
+        _poll.Tick += async (_, _) => { ToastMode.Tick(); Hint(); TelegramHint.Tick(); await PollAsync(); };
         _poll.Start();
         Touchpad.OverToast = SwipeAt;
     }
@@ -343,7 +343,7 @@ internal sealed class ToastCard : GlassPopup
         _h = (int)Math.Ceiling(height * scale);
 
         var home = new RECT { Left = bar.Right - _w - Gap, Top = bar.Bottom + Gap, Right = bar.Right - Gap, Bottom = bar.Bottom + Gap + _h };
-        bool dark = ThemeSampler.Resolve(App.Settings.DockTheme, home, ref _behindDark, App.TopBar.IsDark);
+        bool dark = ThemeSampler.Resolve(App.Settings.CenterTheme, home, ref _behindDark, App.TopBar.IsDark);
         _x = bar.Right; // выезжает из-за правого края
         _y = home.Top;
         HoldUntil = DateTime.MaxValue; // закрывается своим сценарием, а не уходом курсора

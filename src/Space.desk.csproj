@@ -21,7 +21,9 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
     <OutputPath>..\dist\</OutputPath>
-    <Version>1.10.0</Version>
+    <Version>1.11.0</Version>
+    <!-- Только для проверки обновления на своём сервере: в обычной сборке адрес GitHub изменить нельзя. -->
+    <DefineConstants Condition="'$(UpdateTest)' == 'true'">$(DefineConstants);UPDATE_TEST</DefineConstants>
     <Authors>soobshoob</Authors>
     <Copyright>soobshoob, 2026. Terms: LICENSE.md</Copyright>
   </PropertyGroup>

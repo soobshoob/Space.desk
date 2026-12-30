@@ -240,6 +240,7 @@ internal sealed class SettingsPopup : GlassPopup
 {
     private RECT _anchor;
     private int _tab, _help;
+    private bool _keyWait;
     private string _soundProblem = "";
 
     /// <summary>После окна выбора файла: оно закрывает параметры, поэтому открываем их снова на том же разделе.</summary>
@@ -255,7 +256,7 @@ internal sealed class SettingsPopup : GlassPopup
         if (IsOpen) Build(); else App.TopBar?.DebugOpen("settings");
     }
 
-    protected override void OnHidden() => _soundProblem = "";
+    protected override void OnHidden() { _soundProblem = ""; _keyWait = false; Hotkey.Capture(null); }
 
     public void Toggle(RECT anchor, bool dark)
     {
@@ -275,7 +276,7 @@ internal sealed class SettingsPopup : GlassPopup
     private static readonly Dictionary<string, string> Glyphs = new()
     {
         ["Жидкое стекло"] = "\uE81E", ["Прозрачность"] = "\uEB42", ["Размер текста"] = "\uE8D2", ["Значки трея"] = "\uE70D", ["Значки дока"] = "\uE71D",
-        ["Значок программы"] = "\uE790", ["Заметки"] = "\uE70B", ["Верхняя полоса"] = "\uE8A1", ["Док, «Пуск» и поиск"] = "\uE771", ["Обои по времени суток"] = "\uE91B",
+        ["Значок программы"] = "\uE790", ["Заметки"] = "\uE70B", ["Верхняя полоса"] = "\uE8A1", ["Док и «Пуск»"] = "\uE771", ["Поиск и уведомления"] = "\uE721", ["Расстояние от окон до дока"] = "\uE745", ["Обои по времени суток"] = "\uE91B",
         ["Днём"] = "\uE706", ["Ночью"] = "\uE708", ["Смена"] = "\uE823", ["Кнопки слева"] = "\uE8FD", ["Высота"] = "\uE740", ["Заряд"] = "\uE83F",
         ["Кнопка «Не засыпать»"] = "\uEC32", ["Город для погоды"] = "\uE707", ["Часы"] = "\uE823", ["Формат даты и времени"] = "\uE787", ["Док"] = "\uE75B",
         ["Док всегда поверх окон"] = "\uE718", ["Док на мониторах"] = "\uE7F4", ["Плитки окон"] = "\uF0E2", ["Просвет между окнами"] = "\uE799",
@@ -283,7 +284,7 @@ internal sealed class SettingsPopup : GlassPopup
         ["Переход"] = "\uE8AB", ["Блокировать компьютер после заставки"] = "\uE72E", ["Проверка"] = "\uE768", ["Файловый менеджер"] = "\uE8B7",
         ["Клавиша Win открывает «Пуск» оболочки"] = "\uE765", ["Поиск на мониторе с курсором"] = "\uE7F4", ["Английская раскладка в поиске"] = "\uE8C1", ["Предпросмотр файлов в поиске"] = "\uE8FF",
         ["Уведомления в стиле оболочки"] = "\uEA8F", ["Уведомления в Windows"] = "\uE7E7", ["В Windows они выключены"] = "\uE7E7", ["Свой переключатель окон Alt+Tab"] = "\uE7C4",
-        ["Прятать системный индикатор громкости"] = "\uE767", ["Свой список значков трея"] = "\uE70D", ["Скрывать панель задач Windows"] = "\uE75B", ["Запускать вместе с Windows"] = "\uE7E8",
+        ["Прятать системный индикатор громкости"] = "\uE767", ["Свой список значков трея"] = "\uE70D", ["Скрывать панель задач Windows"] = "\uE75B", ["Запускать вместе с Windows"] = "\uE7E8", ["Сообщать об обновлениях"] = "\uE895",
     };
 
     private static UIElement Name(string title, string? hint)
@@ -320,10 +321,10 @@ internal sealed class SettingsPopup : GlassPopup
     }
 
     /// <summary>Строка, где управление занимает всю ширину под названием.</summary>
-    private static StackPanel Wide(string title, FrameworkElement control)
+    private static StackPanel Wide(string title, FrameworkElement control, string? hint = null)
     {
         var panel = new StackPanel { Spacing = 7, Padding = new Thickness(0, 9, 0, 9) };
-        panel.Children.Add(Name(title, null));
+        panel.Children.Add(Name(title, hint));
         control.HorizontalAlignment = HorizontalAlignment.Stretch;
         panel.Children.Add(control);
         return panel;
@@ -336,8 +337,9 @@ internal sealed class SettingsPopup : GlassPopup
         return toggle;
     }
 
-    private static Border Group(params UIElement[] rows)
+    private static Border Group(params UIElement?[] all)
     {
+        UIElement[] rows = all.Where(r => r != null).ToArray()!;
         var stack = new StackPanel();
         for (int i = 0; i < rows.Length; i++)
         {
@@ -358,6 +360,9 @@ internal sealed class SettingsPopup : GlassPopup
         names.Children.Add(Ui.Text("Space.desk " + App.VersionText, 15, true));
         names.Children.Add(Ui.Text(L.T("автор — soobshoob, 2026; разработкой занимается ИИ"), 12.5, false, 0.65));
         head.Children.Add(names);
+        Button check = Ui.Pill(L.T("Проверить обновления"), false, dark, () => { HidePopup(); _ = Updater.CheckAsync(true); }, 30);
+        check.Margin = new Thickness(6, 0, 0, 0);
+        head.Children.Add(check);
         TextBlock terms = Ui.Text(L.T("Исходный код открыт для просмотра и изменения. Пользоваться и переделывать можно свободно, продавать нельзя."), 12.5, false, 0.75);
         terms.TextWrapping = TextWrapping.Wrap;
         var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 8, 0, 10) };
@@ -428,7 +433,8 @@ internal sealed class SettingsPopup : GlassPopup
                 Row(L.T("Заметки"), Ui.Seg(new[] { (L.T("Бумажные"), "paper"), (L.T("Системные"), "system") }, s.NotesStyle, dark, v => Change(() => { s.NotesStyle = v; Notes.Reload(); })))));
             panel.Children.Add(Group(
                 Wide(L.T("Верхняя полоса"), Ui.Seg(themes, s.TopTheme, dark, v => Change(() => s.TopTheme = v), stretch: true)),
-                Wide(L.T("Док, «Пуск» и поиск"), Ui.Seg(themes, s.DockTheme, dark, v => Change(() => s.DockTheme = v), stretch: true))));
+                Wide(L.T("Док и «Пуск»"), Ui.Seg(themes, s.DockTheme, dark, v => Change(() => s.DockTheme = v), stretch: true)),
+                Wide(L.T("Поиск и уведомления"), Ui.Seg(themes, s.CenterTheme, dark, v => Change(() => s.SpotTheme = v), stretch: true), L.T("Каждая часть смотрит на то, что на экране под ней."))));
             string Name(string path) => path.Length == 0 ? L.T("Выбрать…") : System.IO.Path.GetFileName(path);
             Button Pick(string current, Action<string> set)
             {
@@ -516,8 +522,19 @@ internal sealed class SettingsPopup : GlassPopup
             gapRow.Children.Add(gap);
             gapRow.Children.Add(gapValue);
 
+            TextBlock dockGapValue = Ui.Text(s.DockGap + " px", 12.5, false, 0.6);
+            dockGapValue.Width = 40;
+            dockGapValue.TextAlignment = TextAlignment.Right;
+            dockGapValue.VerticalAlignment = VerticalAlignment.Center;
+            var dockGap = new Slider { Minimum = 0, Maximum = 60, StepFrequency = 1, Value = s.DockGap, Width = 170 };
+            dockGap.ValueChanged += (_, e) => { s.DockGap = (int)e.NewValue; dockGapValue.Text = s.DockGap + " px"; App.ApplySettings(); };
+            dockGap.PointerCaptureLost += (_, _) => s.Save();
+            var dockGapRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            dockGapRow.Children.Add(dockGap);
+            dockGapRow.Children.Add(dockGapValue);
             panel.Children.Add(Group(
                 Wide(L.T("Док"), Ui.Seg(new[] { (L.T("Прятать под окном"), "smart"), (L.T("Всегда прятать"), "always"), (L.T("Оставлять место"), "reserve") }, s.DockMode, dark, v => Change(() => s.DockMode = v), stretch: true)),
+                s.DockMode == "reserve" ? Row(L.T("Расстояние от окон до дока"), dockGapRow) : null,
                 Row(L.T("Док всегда поверх окон"), Switch(s.DockMode == "top", v => Change(() => s.DockMode = v ? "top" : "smart"))),
                 Wide(L.T("Док на мониторах"), Ui.Seg(new[] { (L.T("Только главный"), "primary"), (L.T("Где курсор"), "cursor"), (L.T("На каждом"), "all") }, s.DockScreens, dark, v => Change(() => s.DockScreens = v), stretch: true))));
             panel.Children.Add(Group(
@@ -545,7 +562,7 @@ internal sealed class SettingsPopup : GlassPopup
                 }),
                 ("\uE721", L.T("Быстрый поиск"), new[]
                 {
-                    (L.T("Alt + Пробел"), L.T("открыть поиск: программы, файлы, папки")),
+                    (Hotkey.Text, L.T("открыть поиск: программы, файлы, папки")),
                     (L.T("f название"), L.T("искать только файлы")),
                     (L.T(".pdf"), L.T("все файлы с этим расширением; список листается и догружается")),
                     (L.T(".pdf счёт"), L.T("то же, но в имени есть слово")),
@@ -574,6 +591,56 @@ internal sealed class SettingsPopup : GlassPopup
                     (L.T("Заметка"), L.T("новая заметка; правая кнопка — показать все заметки поверх окон")),
                 }),
             };
+            // Свои клавиши и названия команд.
+            bool ownOpen = _help == 100;
+            helpList.Children.Add(Ui.Row("\uE765", L.T("Свои клавиши и названия"), ownOpen ? "▴" : "▾", () => { _help = ownOpen ? -1 : 100; Hotkey.Capture(null); _keyWait = false; Build(); }));
+            if (ownOpen)
+            {
+                var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                keyRow.Children.Add(Ui.Pill(_keyWait ? L.T("Нажмите сочетание…") : Hotkey.Text, _keyWait, dark, () =>
+                {
+                    _keyWait = !_keyWait;
+                    Hotkey.Capture(_keyWait ? keys => { _keyWait = false; if (keys != null) Hotkey.Assign(keys); if (IsOpen) Build(); } : null);
+                    Build();
+                }, 30));
+                if (!Hotkey.IsDefault && !_keyWait) keyRow.Children.Add(Ui.Pill(L.T("Сбросить"), false, dark, () => { Hotkey.Assign("Alt+Space"); Build(); }, 30));
+                var own = new List<UIElement> { Row(L.T("Быстрый поиск"), keyRow, L.T("Нажмите на сочетание, затем на клавиши: с Ctrl, Alt, Shift или Win, либо одну F-клавишу. Esc — отмена.")) };
+                (string id, string title)[] commands =
+                {
+                    ("weather", L.T("Погода")), ("wifi", "Wi-Fi"), ("bluetooth", "Bluetooth"), ("network", L.T("Сеть") + ", VPN"), ("system", L.T("Система")),
+                    ("music", L.T("Плеер")), ("volume", L.T("Громкость")), ("light", L.T("Яркость")), ("awake", L.T("Не засыпать")), ("sleep", L.T("Сон и экран")),
+                    ("lid", L.T("Крышка")), ("quiet", L.T("Не беспокоить")), ("calendar", L.T("Календарь")), ("language", L.T("Язык ввода")), ("tray", L.T("Скрытые значки")),
+                    ("shell", "Space.desk"), ("update", L.T("Обновление")), ("profile", L.T("Профиль")),
+                };
+                foreach (var (id, title) in commands)
+                {
+                    string builtIn = string.Join(", ", BarCommands.Names.First(n => n.id == id).words.Split(' ').Take(3));
+                    var box = new TextBox { Text = s.CommandNames.TryGetValue(id, out string? mine) ? mine : "", PlaceholderText = builtIn, FontSize = 12.5, Width = 210, MinHeight = 30 };
+                    string command = id;
+                    box.LostFocus += (_, _) =>
+                    {
+                        string words = string.Join(" ", box.Text.ToLowerInvariant().Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries));
+                        if (words == (s.CommandNames.TryGetValue(command, out string? old) ? old : "")) return;
+                        if (words.Length == 0) s.CommandNames.Remove(command); else s.CommandNames[command] = words;
+                        s.Save();
+                    };
+                    var line = new Grid { ColumnSpacing = 12, MinHeight = 40 };
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    TextBlock label = Ui.Text(title, 12.5, true);
+                    label.VerticalAlignment = VerticalAlignment.Center;
+                    box.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(box, 1);
+                    line.Children.Add(label);
+                    line.Children.Add(box);
+                    own.Add(line);
+                }
+                helpList.Children.Add(Group(own.ToArray()));
+                TextBlock ownNote = Ui.Text(L.T("Свои названия команд для поиска: несколько слов через пробел. Встроенные (они показаны серым) продолжают работать."), 11.5, false, 0.55);
+                ownNote.TextWrapping = TextWrapping.Wrap;
+                ownNote.Margin = new Thickness(6, 0, 6, 2);
+                helpList.Children.Add(ownNote);
+            }
             // Разделы раскрываются по одному: сразу видно, что где искать.
             for (int section = 0; section < helpSections.Length; section++)
             {
@@ -656,6 +723,7 @@ internal sealed class SettingsPopup : GlassPopup
             rows.Add(Row(L.T("Свой список значков трея"), Switch(s.OwnTray, v => Change(() => { s.OwnTray = v; if (v) TrayHost.Start(); else TrayHost.Stop(); }))));
             rows.Add(Row(L.T("Скрывать панель задач Windows"), Switch(s.HideTaskbar, v => Change(() => s.HideTaskbar = v))));
             rows.Add(Row(L.T("Запускать вместе с Windows"), Switch(Autostart.Enabled, v => Autostart.Enabled = v)));
+            rows.Add(Row(L.T("Сообщать об обновлениях"), Switch(s.UpdateNotify, v => Change(() => s.UpdateNotify = v)), L.T("Раз в сутки программа спрашивает у GitHub номер последней версии. Данные не отправляются.")));
             panel.Children.Add(Group(rows.ToArray()));
             TextBlock info = Ui.Text(L.T("Быстрый поиск: ") + Hotkey.Description + ".", 11.5, false, 0.55);
             info.TextWrapping = TextWrapping.Wrap;
@@ -1199,7 +1267,7 @@ internal sealed class SpotlightPopup : GlassPopup
         _wide = Math.Max(Width + 1, Math.Min(1066, _work.Width / scale / Ui.Scale - 24));
         RECT probe = Place((int)(Width * scale), (int)(64 * scale));
         bool backgroundDark = false;
-        bool dark = ThemeSampler.Resolve(App.Settings.DockTheme, probe, ref backgroundDark, App.Dock?.IsDark ?? false);
+        bool dark = ThemeSampler.Resolve(App.Settings.CenterTheme, probe, ref backgroundDark, App.Dock?.IsDark ?? false);
         bool wasOpen = IsOpen, justClosed = JustClosed;
         if (!BeginToggle(dark)) { Log.Write($"Поиск: вызов — {(wasOpen ? "закрыт" : justClosed ? "пропущен (только что закрылся)" : "не открыт")}"); return; }
         Log.Write("Поиск: вызов — открывается");

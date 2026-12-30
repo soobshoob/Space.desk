@@ -66,6 +66,12 @@ Two things live outside the shell:
 
 **Touchpad.** Two fingers up on the desktop opens all programs, two fingers down closes them.
 
+## Updates
+
+Once a day the program asks GitHub for the number of the latest version (`api.github.com`, the public page of this repository). It sends nothing about you or your files; GitHub sees your IP address, as any website does. When a new version is out, a notice appears at the top: **Update** downloads the installer into `%LOCALAPPDATA%\Space.desk-update`, checks its size and SHA-256 against what GitHub publishes, puts the Windows taskbar back, installs the version over the old one and opens the shell again. Settings, notes and the start-with-Windows choice stay as they were, and the installer is deleted afterwards. **Later** or a swipe hides the notice for a day; it never shows over full-screen programs.
+
+To turn the check off: Settings → System → "Tell me about updates". To check by hand: Settings → Help → "Check for updates", or type `update` in search. Only the installed copy updates itself; the portable copy opens the release page.
+
 ## Build from source
 
 You need Windows 10 19041 or newer, x64, and the [.NET SDK 10](https://dotnet.microsoft.com/download).

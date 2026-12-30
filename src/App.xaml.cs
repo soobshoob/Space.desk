@@ -144,6 +144,7 @@ public partial class App : Application
         Sensors.Start();
         AppIcon.Apply();
         Sounds.Start();
+        Updater.Start();
 
         // Обои по времени суток: проверяем раз в минуту
         // Окна оболочки нельзя сворачивать: если их свернула другая программа («свернуть все окна»,
@@ -280,8 +281,18 @@ public partial class App : Application
 
     public static void Quit()
     {
+        // Если выход почему-то застрял, через несколько секунд процесс всё равно завершается с кодом 0:
+        // сторож тогда не поднимает оболочку заново и сам возвращает панель задач Windows.
+        new System.Threading.Thread(() =>
+        {
+            System.Threading.Thread.Sleep(3000);
+            Log.Write("Выход затянулся, процесс завершается принудительно");
+            try { Taskbar.Restore(); } catch { }
+            Environment.Exit(0);
+        }) { IsBackground = true }.Start();
         try
         {
+            Log.Write("Выход из оболочки");
             Caffeine.Set(0, false);
             TrayHost.Stop();
             Osd.Stop();

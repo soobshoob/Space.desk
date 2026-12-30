@@ -18,7 +18,7 @@ namespace SpaceDeskSetup
     internal static class Program
     {
         private const string AppName = "Space.desk";
-        private const string Version = "1.10.0";
+        private const string Version = "1.11.0";
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Space.desk";
 
@@ -39,9 +39,84 @@ namespace SpaceDeskSetup
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); }
         }
 
-        [STAThread]
-        private static void Main()
+        private static string Exe { get { return Path.Combine(InstallDir, "Space.desk.exe"); } }
+
+        private static bool Running { get { return Process.GetProcessesByName("Space.desk").Length > 0; } }
+
+        private static void StartShell()
         {
+            try { if (File.Exists(Exe) && !Running) Process.Start(new ProcessStartInfo(Exe, "--guard") { UseShellExecute = false, WorkingDirectory = InstallDir }); }
+            catch { }
+        }
+
+        /// <summary>Просит работающую оболочку закрыться: она сама возвращает панель задач Windows и выходит.</summary>
+        private static void AskToQuit()
+        {
+            try
+            {
+                EventWaitHandle quit;
+                if (EventWaitHandle.TryOpenExisting("Space.desk.Quit", out quit)) { quit.Set(); quit.Dispose(); }
+            }
+            catch { }
+        }
+
+        private static bool Free()
+        {
+            try { using (new FileStream(Exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) return true; }
+            catch { return false; }
+        }
+
+        private static void Note(string text)
+        {
+            try
+            {
+                string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName);
+                Directory.CreateDirectory(folder);
+                File.AppendAllText(Path.Combine(folder, "log.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " Установщик " + Version + ": " + text + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Обновление из самой программы (/S /UPDATE), без окон и вопросов: подождать, пока оболочка закроется, поставить версию поверх
+        /// и открыть её снова. Оболочку просим закрыться, но никогда не обрываем силой. Не закрылась за две минуты — ничего не меняем.
+        /// </summary>
+        private static void Update()
+        {
+            if (File.Exists(Exe))
+            {
+                bool free = false;
+                for (int i = 0; i < 240 && !free; i++)
+                {
+                    Thread.Sleep(500);
+                    free = Free();
+                    if (!free && i == 5) AskToQuit();
+                }
+                if (!free)
+                {
+                    Note("оболочка не закрылась за две минуты, ничего не изменено");
+                    StartShell();
+                    return;
+                }
+            }
+            try { Install(percent => { }, true); Note("версия установлена"); }
+            catch (Exception ex) { Note("не удалось: " + ex.Message); }
+            // Что бы ни случилось, оболочку открываем снова; панель задач Windows она вернула сама, когда закрывалась.
+            StartShell();
+        }
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            bool update = Array.Exists(args, a => string.Equals(a, "/UPDATE", StringComparison.OrdinalIgnoreCase));
+            bool silent = update || Array.Exists(args, a => string.Equals(a, "/S", StringComparison.OrdinalIgnoreCase));
+            if (update) { Update(); return; }
+            if (silent)
+            {
+                try { Install(percent => { }, false); StartShell(); }
+                catch (Exception ex) { Note("тихая установка не удалась: " + ex.Message); Environment.ExitCode = 1; }
+                return;
+            }
             Application.EnableVisualStyles();
             DialogResult answer = MessageBox.Show(
                 T("Install Space.desk " + Version + " for the current user?\n\nFolder: ", "Встановити Space.desk " + Version + " для поточного користувача?\n\nПапка: ") + InstallDir +
@@ -64,7 +139,7 @@ namespace SpaceDeskSetup
             Exception error = null;
             var worker = new Thread(() =>
             {
-                try { Install(percent => form.BeginInvoke((Action)(() => bar.Value = Math.Max(0, Math.Min(100, percent))))); }
+                try { Install(percent => form.BeginInvoke((Action)(() => bar.Value = Math.Max(0, Math.Min(100, percent)))), false); }
                 catch (Exception ex) { error = ex; }
                 form.BeginInvoke((Action)form.Close);
             });
@@ -83,11 +158,18 @@ namespace SpaceDeskSetup
                 AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
-        private static void Install(Action<int> progress)
+        private static void Install(Action<int> progress, bool update)
         {
-            // Работающую оболочку нужно закрыть: её файлы заняты.
-            Run("taskkill", "/im Space.desk.exe /f");
-            Thread.Sleep(800);
+            bool autostart;
+            using (RegistryKey run = Registry.CurrentUser.OpenSubKey(RunKey)) autostart = run != null && run.GetValue(AppName) != null;
+            if (!update)
+            {
+                // Работающую оболочку нужно закрыть: её файлы заняты. Сначала просим по-хорошему, чтобы она вернула панель задач.
+                AskToQuit();
+                for (int i = 0; i < 16 && Running; i++) Thread.Sleep(500);
+                Run("taskkill", "/im Space.desk.exe /f");
+                Thread.Sleep(800);
+            }
 
             Directory.CreateDirectory(InstallDir);
             using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
@@ -118,8 +200,10 @@ namespace SpaceDeskSetup
 
             CreateShortcut(ShortcutPath, exe, "--guard", InstallDir);
 
-            using (RegistryKey run = Registry.CurrentUser.CreateSubKey(RunKey))
-                run.SetValue(AppName, "\"" + exe + "\" --guard");
+            // При обновлении автозапуск остаётся таким, каким его оставил человек: включён — включён, выключен — выключен.
+            if (!update || autostart)
+                using (RegistryKey run = Registry.CurrentUser.CreateSubKey(RunKey))
+                    run.SetValue(AppName, "\"" + exe + "\" --guard");
 
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallKey))
             {
@@ -151,6 +235,7 @@ namespace SpaceDeskSetup
                 "reg delete \"HKCU\\" + RunKey + "\" /v Space.desk /f >nul 2>&1",
                 "reg delete \"HKCU\\" + UninstallKey + "\" /f >nul 2>&1",
                 "reg delete \"HKCU\\Software\\Classes\\exefile\\shell\\SpaceDesk.Pin\" /f >nul 2>&1",
+                "rmdir /s /q \"%LOCALAPPDATA%\\Space.desk-update\" >nul 2>&1",
                 "del \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Space.desk.lnk\" >nul 2>&1",
                 "cd /d \"%TEMP%\"",
                 "start \"\" /min cmd /c \"timeout /t 2 /nobreak >nul & rmdir /s /q \"%~dp0\"\"",

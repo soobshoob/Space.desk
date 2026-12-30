@@ -140,13 +140,14 @@ public sealed partial class DockWindow : Window
 
         if (App.Settings.DockMode == "reserve")
         {
-            _appBar.Reserve(ABE_BOTTOM, _monitor, _height + 2 * margin);
+            int gap = (int)Math.Round(Math.Clamp(App.Settings.DockGap, 0, 60) * scale);
+            _appBar.Reserve(ABE_BOTTOM, _monitor, _height + margin + gap);
             int bottom = InfoOf(_current).rcWork.Bottom;
             if (bottom != _workBottom)
             {
                 _workBottom = bottom;
                 Tiler.RefitAll();
-                Log.Write($"Док: своя полоса {_height + 2 * margin}, окнам доступно до {bottom} из {_monitor.Bottom}");
+                Log.Write($"Док: своя полоса {_height + margin + gap}, окнам доступно до {bottom} из {_monitor.Bottom}");
             }
         }
         else { _appBar.Remove(); _workBottom = 0; }
@@ -274,7 +275,21 @@ public sealed partial class DockWindow : Window
             RECT probe = _currentTop == _shown.Top
                 ? new RECT { Left = _shown.Left, Right = _shown.Right, Top = _shown.Top - (int)(50 * scale), Bottom = _shown.Top - (int)(3 * scale) }
                 : _shown;
-            if (_currentTop == _shown.Top || _currentTop == _hiddenTop)
+            if (App.Settings.DockMode == "reserve")
+            {
+                // У дока своя полоса, окна на неё не заходят: под доком обои. Меряем их по бокам от дока, на его высоте,
+                // а не окно над ним, иначе на тёмных обоях под светлым окном док становится тёмным и теряется.
+                int pad = (int)(24 * scale);
+                double left = ThemeSampler.Luma(new RECT { Left = _monitor.Left + pad, Right = _shown.Left - pad, Top = _shown.Top, Bottom = _shown.Bottom });
+                double right = ThemeSampler.Luma(new RECT { Left = _shown.Right + pad, Right = _monitor.Right - pad, Top = _shown.Top, Bottom = _shown.Bottom });
+                double luma = left < 0 ? right : right < 0 ? left : (left + right) / 2;
+                if (luma >= 0)
+                {
+                    _backgroundDark = ThemeSampler.Decide(luma, _backgroundDark);
+                    dark = mode == "match" ? _backgroundDark : !_backgroundDark;
+                }
+            }
+            else if (_currentTop == _shown.Top || _currentTop == _hiddenTop)
                 dark = ThemeSampler.Resolve(mode, probe, ref _backgroundDark, _dark);
         }
         if (dark == _dark && !force) return;

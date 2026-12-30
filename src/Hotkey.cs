@@ -30,9 +30,90 @@ internal static class Hotkey
     private static uint _hookThread;
     private static Microsoft.UI.Dispatching.DispatcherQueue? _queue;
     /// <summary>Чем вызывается поиск; собирается при каждом чтении, чтобы язык был текущим.</summary>
-    public static string Description => _registered ? L.T("Alt + Пробел")
-            : _hook != IntPtr.Zero ? L.T("Alt + Пробел (сочетание занято другой программой, оболочка перехватывает его первой)")
+    public static string Description => _registered ? Text
+            : _hook != IntPtr.Zero ? Text + " " + L.T("(сочетание занято другой программой, оболочка перехватывает его первой)")
             : L.T("клавишу назначить не удалось");
+
+    // ---------- своё сочетание для поиска ----------
+
+    private static uint _mods = MOD_ALT, _vk = VK_SPACE;
+    private static volatile Action<string?>? _capture;
+    private static uint _captureUp;
+
+    private static readonly (uint vk, string name)[] KeyNames =
+    {
+        (0x20, "Space"), (0x0D, "Enter"), (0x09, "Tab"), (0x08, "Backspace"), (0x2D, "Insert"), (0x2E, "Delete"), (0x24, "Home"), (0x23, "End"),
+        (0x21, "PageUp"), (0x22, "PageDown"), (0x25, "Left"), (0x26, "Up"), (0x27, "Right"), (0x28, "Down"), (0xC0, "`"), (0xBD, "-"), (0xBB, "="),
+        (0xDB, "["), (0xDD, "]"), (0xDC, "\\"), (0xBA, ";"), (0xDE, "'"), (0xBC, ","), (0xBE, "."), (0xBF, "/"),
+    };
+
+    private static string KeyName(uint vk)
+    {
+        if ((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5A)) return ((char)vk).ToString();
+        if (vk >= 0x70 && vk <= 0x87) return "F" + (vk - 0x6F);
+        foreach (var (code, name) in KeyNames) if (code == vk) return name;
+        return "Key" + vk;
+    }
+
+    private static uint KeyCode(string name)
+    {
+        if (name.Length == 1 && char.IsAsciiLetterOrDigit(name[0])) return char.ToUpperInvariant(name[0]);
+        if (name.Length > 1 && name[0] == 'F' && uint.TryParse(name.AsSpan(1), out uint f) && f is >= 1 and <= 24) return 0x6F + f;
+        foreach (var (code, text) in KeyNames) if (text.Equals(name, StringComparison.OrdinalIgnoreCase)) return code;
+        return name.StartsWith("Key") && uint.TryParse(name.AsSpan(3), out uint raw) && raw is > 0 and < 256 ? raw : 0;
+    }
+
+    private static string Compose(uint mods, uint vk) =>
+        ((mods & 2) != 0 ? "Ctrl+" : "") + ((mods & 1) != 0 ? "Alt+" : "") + ((mods & 4) != 0 ? "Shift+" : "") + ((mods & 8) != 0 ? "Win+" : "") + KeyName(vk);
+
+    private static bool Parse(string text, out uint mods, out uint vk)
+    {
+        mods = 0; vk = 0;
+        string[] parts = text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (text.TrimEnd().EndsWith("+")) parts = parts.Append("=").ToArray(); // сама клавиша «+»
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string p = parts[i];
+            if (i < parts.Length - 1 && p.Equals("Ctrl", StringComparison.OrdinalIgnoreCase)) mods |= 2;
+            else if (i < parts.Length - 1 && p.Equals("Alt", StringComparison.OrdinalIgnoreCase)) mods |= 1;
+            else if (i < parts.Length - 1 && p.Equals("Shift", StringComparison.OrdinalIgnoreCase)) mods |= 4;
+            else if (i < parts.Length - 1 && p.Equals("Win", StringComparison.OrdinalIgnoreCase)) mods |= 8;
+            else if (i == parts.Length - 1) vk = KeyCode(p);
+            else return false;
+        }
+        return vk != 0 && (mods != 0 || (vk >= 0x70 && vk <= 0x87));
+    }
+
+    /// <summary>Сочетание для поиска, как его показать человеку.</summary>
+    public static string Text => string.Join(" + ", Compose(_mods, _vk).Split('+').Select(p => p == "Space" ? L.T("Пробел") : p.Length == 0 ? "+" : p));
+
+    public static bool IsDefault => _mods == MOD_ALT && _vk == VK_SPACE;
+
+    /// <summary>Читает сочетание из настроек; непонятное заменяется на Alt + Пробел.</summary>
+    public static void Load()
+    {
+        if (!Parse(App.Settings.SpotKey, out _mods, out _vk)) { _mods = MOD_ALT; _vk = VK_SPACE; }
+    }
+
+    /// <summary>Назначает новое сочетание и сразу занимает его.</summary>
+    public static void Assign(string keys)
+    {
+        if (!Parse(keys, out uint mods, out uint vk)) return;
+        if (_registered) { UnregisterHotKey(_hwnd, 1); _registered = false; }
+        _mods = mods; _vk = vk;
+        App.Settings.SpotKey = Compose(mods, vk);
+        App.Settings.Save();
+        if (_hwnd != IntPtr.Zero && !RemoteDesk.Active) _registered = RegisterHotKey(_hwnd, 1, _mods | MOD_NOREPEAT, _vk);
+        Log.Write($"Клавиши: поиск теперь по {App.Settings.SpotKey}; обычным способом: {_registered}");
+    }
+
+    /// <summary>Следующее нажатое сочетание не выполняется, а отдаётся сюда (null — отмена клавишей Esc).</summary>
+    public static void Capture(Action<string?>? done) => _capture = done;
+
+    private static uint ModsNow(KBDLLHOOKSTRUCT info) =>
+        (((info.flags & 0x20) != 0 || Down(0x12)) ? 1u : 0) | (Down(0x11) ? 2u : 0) | (Down(0x10) ? 4u : 0) | ((Down(0x5B) || Down(0x5C) || _winDown) ? 8u : 0);
+
+    private static bool IsModifier(uint vk) => vk is 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or (>= 0xA0 and <= 0xA5);
     public static event Action? Pressed;
     public static event Action? WinPressed;
     public static event Action<int>? SwitchStep;
@@ -44,7 +125,7 @@ internal static class Hotkey
     public static void TryRegister()
     {
         if (_registered || _hwnd == IntPtr.Zero || RemoteDesk.Active) return;
-        if (!RegisterHotKey(_hwnd, 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE)) return;
+        if (!RegisterHotKey(_hwnd, 1, _mods | MOD_NOREPEAT, _vk)) return;
         _registered = true;
         Log.Write("Клавиши: Alt+Пробел теперь зарегистрирован обычным способом");
     }
@@ -57,7 +138,8 @@ internal static class Hotkey
         SetWindowSubclass(hwnd, _proc, new UIntPtr(1), UIntPtr.Zero);
         EverythingClient.Attach(hwnd);
         Touchpad.Register(hwnd);
-        _registered = RegisterHotKey(hwnd, 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE);
+        Load();
+        _registered = RegisterHotKey(hwnd, 1, _mods | MOD_NOREPEAT, _vk);
         int error = _registered ? 0 : Marshal.GetLastWin32Error();
 
         var ready = new System.Threading.ManualResetEventSlim();
@@ -91,7 +173,7 @@ internal static class Hotkey
         thread.Start();
         ready.Wait(2000);
 
-        Log.Write($"Клавиши: Alt+Пробел зарегистрирован: {_registered} (код {error}); перехват в отдельном потоке: {(_hook != IntPtr.Zero ? "включён" : "ошибка")}");
+        Log.Write($"Клавиши: поиск по {App.Settings.SpotKey}, зарегистрирован: {_registered} (код {error}); перехват в отдельном потоке: {(_hook != IntPtr.Zero ? "включён" : "ошибка")}");
     }
 
     // Пробел над раскрытым центральным полем — пауза и продолжение.
@@ -126,7 +208,7 @@ internal static class Hotkey
         else if (!remote && _yielded)
         {
             _yielded = false;
-            _registered = RegisterHotKey(_hwnd, 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE);
+            _registered = RegisterHotKey(_hwnd, 1, _mods | MOD_NOREPEAT, _vk);
             Log.Write("Клавиши: возвращены оболочке");
         }
     }
@@ -239,6 +321,23 @@ internal static class Hotkey
                 _lastKey = now;
             }
 
+            // Человек назначает своё сочетание: первое нажатие с модификатором (или F-клавиша) забираем и отдаём настройкам.
+            if (!injected && up && _captureUp != 0 && info.vkCode == _captureUp) { _captureUp = 0; return new IntPtr(1); }
+            if (!injected && down && _capture is { } capture && !IsModifier(info.vkCode))
+            {
+                uint held = ModsNow(info);
+                string? keys = info.vkCode == 0x1B && held == 0 ? null : Compose(held, info.vkCode);
+                if (keys == null || held != 0 || (info.vkCode >= 0x70 && info.vkCode <= 0x87))
+                {
+                    _capture = null;
+                    _captureUp = info.vkCode;
+                    _winAlone = false;
+                    if ((held & 1) != 0) { keybd_event(0xFF, 0, 0, UIntPtr.Zero); keybd_event(0xFF, 0, 2, UIntPtr.Zero); }
+                    _queue?.TryEnqueue(() => { try { capture(keys); } catch { } });
+                    return new IntPtr(1);
+                }
+            }
+
             // Caps / Num / Scroll Lock: сообщаем, чтобы показать островок с новым состоянием (к отпусканию клавиши оно уже сменилось).
             if (!injected && up && (info.vkCode == 0x14 || info.vkCode == 0x90 || info.vkCode == 0x91))
             {
@@ -318,18 +417,17 @@ internal static class Hotkey
                 }
             }
 
-            if (info.vkCode == VK_SPACE && !_registered && !remote)
+            if (info.vkCode == _vk && !_registered && !remote && !injected)
             {
-                bool alt = (info.flags & 0x20) != 0; // LLKHF_ALTDOWN
-                if (down && alt && !Down(0x11) && !Down(0x10) && !Down(0x5B) && !Down(0x5C))
+                if (down && ModsNow(info) == _mods)
                 {
                     if (!_swallowUp)
                     {
                         _swallowUp = true;
                         // Пустое нажатие, чтобы отпускание Alt не открыло меню активной программы.
-                        keybd_event(0xFF, 0, 0, UIntPtr.Zero);
-                        keybd_event(0xFF, 0, 2, UIntPtr.Zero);
-                        System.Threading.Tasks.Task.Run(() => Log.Write("Клавиши: Alt+Пробел пойман перехватом"));
+                        if ((_mods & 1) != 0) { keybd_event(0xFF, 0, 0, UIntPtr.Zero); keybd_event(0xFF, 0, 2, UIntPtr.Zero); }
+                        _winAlone = false;
+                        System.Threading.Tasks.Task.Run(() => Log.Write("Клавиши: сочетание поиска поймано перехватом"));
                         Raise(Pressed, "Быстрый поиск");
                     }
                     return new IntPtr(1);

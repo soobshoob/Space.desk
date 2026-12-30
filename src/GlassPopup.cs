@@ -33,6 +33,8 @@ internal class GlassPopup : Window
     protected RECT KeepOpenArea;
     /// <summary>До этого момента пассивная панель не закрывается сама (нужно для отладочных снимков).</summary>
     protected DateTime HoldUntil = DateTime.MinValue;
+    /// <summary>Панель не закрывается оттого, что человек перешёл в другое окно (плашка обновления).</summary>
+    protected bool Sticky;
     private DateTime _hiddenAt = DateTime.MinValue;
     private RECT _rect;
 
@@ -54,7 +56,7 @@ internal class GlassPopup : Window
 
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState == WindowActivationState.Deactivated && IsOpen) HidePopup();
+            if (e.WindowActivationState == WindowActivationState.Deactivated && IsOpen && !Sticky) HidePopup();
         };
         var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
         escape.Invoked += (_, a) => { HidePopup(); a.Handled = true; };

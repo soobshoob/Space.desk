@@ -397,7 +397,7 @@ internal static class Panes
 /// </summary>
 internal static class BarCommands
 {
-    private static readonly (string id, string words)[] Names =
+    public static readonly (string id, string words)[] Names =
     {
         ("weather", "weather погода"), ("wifi", "wifi вайфай"), ("bluetooth", "bluetooth bt блютус блютуз"),
         ("network", "vpn network net мережа сеть впн"), ("system", "system sys cpu ram gpu система процесор процессор"),
@@ -406,7 +406,7 @@ internal static class BarCommands
         ("sleep", "sleep battery сон живлення питание батарея екран экран screen"), ("lid", "lid кришка крышка"),
         ("quiet", "dnd notifications сповіщення уведомления"), ("calendar", "calendar clock календар календарь"),
         ("language", "language layout lang мова язык розкладка раскладка"), ("tray", "tray трей"),
-        ("shell", "space.desk spacedesk оболонка оболочка"), ("profile", "profile профіль профиль"),
+        ("shell", "space.desk spacedesk оболонка оболочка"), ("update", "update оновлення обновление"), ("profile", "profile профіль профиль"),
     };
 
     private static SearchResult Row(string glyph, string name, string detail, Action open, string key = "", Func<bool, Pane>? pane = null) =>
@@ -420,14 +420,18 @@ internal static class BarCommands
         if (line.Length == 0) return rows;
         int space = line.IndexOf(' ');
         string word = space < 0 ? line : line.Substring(0, space), rest = space < 0 ? "" : line.Substring(space + 1).Trim();
-        string id = word == "w" ? "weather" : "";
+        string id = "";
+        // Свои названия человека важнее встроенных и совпадают только целиком: так можно назначить и одну букву.
+        foreach (var (name, words) in App.Settings.CommandNames)
+            if (words.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries).Contains(word)) { id = name; break; }
+        if (id.Length == 0 && word == "w") id = "weather";
         if (id.Length == 0)
             foreach (var (name, words) in Names)
                 foreach (string w in words.Split(' '))
                     if (w == word || (rest.Length == 0 && word.Length >= 3 && w.StartsWith(word) && !(w == "calendar" && word.Length < 5))) { id = name; goto found; }
         found:
         if (id.Length == 0) return rows;
-        if (rest.Length > 0 && id is "network" or "system" or "music" or "calendar" or "language" or "tray" or "shell" or "profile" or "quiet") return rows; // это уже другой запрос, например «net use»
+        if (rest.Length > 0 && id is "network" or "system" or "music" or "calendar" or "language" or "tray" or "shell" or "update" or "profile" or "quiet") return rows; // это уже другой запрос, например «net use»
         int? number = int.TryParse(rest.TrimEnd('%', ' '), out int parsed) ? parsed : null;
 
         switch (id)
@@ -543,6 +547,7 @@ internal static class BarCommands
                 foreach (IntPtr layout in LanguagePopup.Layouts()) rows.Add(Row("\uE765", LanguagePopup.NameOf(layout, true), L.T("Язык ввода"), () => LanguagePopup.Switch(layout)));
                 break;
             case "tray": rows.Add(Row("\uE70D", L.T("Скрытые значки"), L.T("Команда"), () => App.TopBar?.DebugOpen("tray"))); break;
+            case "update": rows.Add(Row("\uE895", L.T("Проверить обновления"), "Space.desk " + App.VersionText, () => _ = Updater.CheckAsync(true))); break;
             case "shell": rows.Add(Row("\uE713", L.T("Параметры Space.desk"), L.T("Команда"), () => App.TopBar?.DebugOpen("settings"))); break;
             case "profile": rows.Add(Row("\uE77B", L.T("Профиль и параметры оболочки"), L.T("Команда"), () => App.TopBar?.DebugOpen("user"))); break;
         }

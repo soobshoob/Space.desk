@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.IO;
 using System.Text.Json;
@@ -10,6 +11,11 @@ public sealed class Settings
     public string TopTheme { get; set; } = "match";   // auto (контраст с фоном) | match (как фон) | light | dark
     public string DockTheme { get; set; } = "auto";  // auto (контраст с фоном) | match (как фон) | light | dark
     public bool Compact { get; set; } = false;
+    public string? SpotTheme { get; set; }            // поиск, уведомления: те же значения; null — как у дока (до версии 1.11)
+    public int DockGap { get; set; } = 14;            // «оставлять место»: расстояние от окон до дока
+    [System.Text.Json.Serialization.JsonIgnore] public string CenterTheme => SpotTheme ?? DockTheme;
+    public string SpotKey { get; set; } = "Alt+Space"; // чем открывается быстрый поиск
+    public Dictionary<string, string> CommandNames { get; set; } = new(); // свои названия команд поиска: команда → слова через пробел
     public string DockMode { get; set; } = "smart";  // smart | always | reserve | top
     public bool HideTaskbar { get; set; } = true;
     public int Version { get; set; } = 0;
@@ -50,6 +56,12 @@ public sealed class Settings
     public string DockScreens { get; set; } = "primary";   // primary | cursor | all
     public bool SpotlightEnglish { get; set; } = true;      // в быстром поиске сразу английская раскладка
     public bool SpotlightAtCursor { get; set; } = true;
+    public bool UpdateNotify { get; set; } = true;     // сообщать о новой версии
+    public DateTime UpdateAt { get; set; }             // когда снова спросить GitHub
+    public DateTime UpdateLater { get; set; }          // до какого времени плашку не показывать («Позже»)
+    public string UpdateNew { get; set; } = "";        // найденная новая версия: плашка появится и без сети
+    public string UpdateTry { get; set; } = "";        // версия, на которую шло обновление: после перезапуска скажем, получилось ли
+    public bool TelegramHinted { get; set; }           // подсказка про уведомления Telegram уже показана
     public string SoundSet { get; set; } = "";         // пусто — звуки Windows, silent — тишина, my:имя — набор пользователя, иначе готовый набор
     public System.Collections.Generic.Dictionary<string, string> SoundOwn { get; set; } = new();      // событие → свой файл; пусто — без звука
     public System.Collections.Generic.Dictionary<string, string?> SoundBackup { get; set; } = new();  // что было в Windows до оболочки
@@ -124,6 +136,7 @@ public sealed class Settings
                     s.Version = 2;
                     if (s.TopTheme == "auto") s.TopTheme = "match";
                 }
+                s.SpotTheme ??= s.DockTheme; // раньше у дока и поиска была одна настройка
                 if (s.Version < 3) { s.Version = 3; s.WeatherPlace = ""; } // название города было в переводе: определим заново
                 return s;
             }
