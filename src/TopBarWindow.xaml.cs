@@ -99,7 +99,7 @@ public sealed partial class TopBarWindow : Window
         ClockText.FontSize = ClockCenterText.FontSize = LangText.FontSize = BatteryText.FontSize = 13 * Ui.Scale;
         bool clockCenter = s.ClockPlace == "center";
         ClockButton.Visibility = clockCenter ? Visibility.Collapsed : Visibility.Visible;
-        ClockCenterButton.Visibility = clockCenter ? Visibility.Visible : Visibility.Collapsed;
+        ClockCenterButton.Visibility = Visibility.Collapsed; // часы «в центре» стоят внутри самого поля: оно остаётся посередине и просто шире
         _batterySignature = "";
         StyleIsland();
         HookIsland();
@@ -435,7 +435,13 @@ public sealed partial class TopBarWindow : Window
         _islandHooked = true;
         // Файл несут к полосе: панель раскрывается на «Полке», бросить можно и прямо на поле, и в раскрытую панель.
         var later = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-        later.Tick += (_, _) => { later.Stop(); Shelf.Catch(_hwnd, ShelfHit); };
+        int tries = 0;
+        later.Tick += (_, _) =>
+        {
+            // Внутренние окна XAML появляются не сразу и берут приём перетаскивания на себя: повторяем несколько раз.
+            Shelf.Catch(_hwnd, ShelfHit);
+            later.Interval = TimeSpan.FromSeconds(++tries < 3 ? 6 : 45);
+        };
         later.Start();
         Island.LayoutUpdated += (_, _) => EarsAtIsland();
         // Наведение проверяем и сами, по положению курсора: событие XAML «курсор вошёл» приходит не всегда
@@ -507,7 +513,8 @@ public sealed partial class TopBarWindow : Window
             4 => DateTime.Now.ToString("dddd, d MMMM", L.Culture),
             _ => SystemText(),
         };
-        string signature = mode + "/" + _dark + "/" + App.Settings.IslandLook + "/" + App.Settings.Colorful + "/" + App.Settings.Compact + "/" + body + "/" + playing;
+        string clock = App.Settings.ClockPlace == "center" ? ClockCenterText.Text : "";
+        string signature = clock + "/" + mode + "/" + _dark + "/" + App.Settings.IslandLook + "/" + App.Settings.Colorful + "/" + App.Settings.Compact + "/" + body + "/" + playing;
         if (signature == _islandSignature && !force) return;
         _islandSignature = signature;
 
@@ -516,6 +523,13 @@ public sealed partial class TopBarWindow : Window
         double size = App.Settings.Compact ? 12 : 13;
         IslandPanel.Children.Clear();
         _bars.Clear();
+        if (clock.Length > 0)
+        {
+            TextBlock time = Ui.Text(clock, size, true);
+            time.Margin = new Thickness(12, 0, 0, 0);
+            IslandPanel.Children.Add(time);
+            IslandPanel.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle { Width = 1, Height = 14, Fill = Ui.Line, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
+        }
         TextBlock label = Ui.Text(body, size);
         label.MaxWidth = playing ? 260 : 420;
         label.Margin = new Thickness(12, 0, 12, 0); // отступ от краёв один и тот же при любом содержимом
@@ -598,7 +612,7 @@ public sealed partial class TopBarWindow : Window
         if (_notchKind != 0) CloseNotch();
         _notchIsland = Anchor(Island);
         _notchHold = hold ? DateTime.Now.AddSeconds(4) : DateTime.MinValue;
-        _notch.Show(NotchLook || _dark, NotchLook ? Root.Height : 40, page);
+        _notch.Show(NotchLook || _dark, Root.Height, page);
         _notchW = NotchView.Width;
         _notchH = _notch.Height;
         Present(_notch.Root, 1);
@@ -610,7 +624,8 @@ public sealed partial class TopBarWindow : Window
         _closing = false;
         NotchHost.Children.Clear();
         NotchHost.Children.Add(content);
-        NotchHost.Background = NotchLook ? Black : null;
+        // У прозрачного вида поле ложится на саму полосу: лёгкая подложка в её тон, чтобы надписи полосы не просвечивали сквозь вкладки.
+        NotchHost.Background = NotchLook ? Black : new Microsoft.UI.Xaml.Media.SolidColorBrush(_dark ? Windows.UI.Color.FromArgb(0xE0, 0x1E, 0x1E, 0x20) : Windows.UI.Color.FromArgb(0xE0, 0xF2, 0xF2, 0xF4));
         NotchHost.RequestedTheme = NotchLook ? ElementTheme.Dark : Root.RequestedTheme;
         NotchHost.Visibility = Visibility.Visible;
         Island.Opacity = 0; // свёрнутая строка уходит целиком
@@ -671,14 +686,14 @@ public sealed partial class TopBarWindow : Window
         double scale = PanelWindow.ScaleOf(_hwnd);
         bool notch = NotchLook;
         int fullW = (int)(_notchW * scale), fullH = (int)(_notchH * scale);
-        int top = notch ? 0 : _rect.Height; // «капля» занимает и саму полосу, пилюля вырастает под ней
+        int top = 0; // раскрытое поле начинается от самого края экрана и занимает саму полосу — и у «капли», и у прозрачного вида
         int x = Math.Clamp((_notchIsland.Left + _notchIsland.Right) / 2 - _rect.Left - fullW / 2, 0, Math.Max(0, _rect.Width - fullW));
         _notchRect = new RECT { Left = _rect.Left + x, Top = _rect.Top + top, Right = _rect.Left + x + fullW, Bottom = _rect.Top + top + fullH };
         NotchHost.Margin = new Thickness(x / scale, top / scale, 0, 0);
         NotchHost.Width = _notchW;
         NotchHost.Height = _notchH;
 
-        int startW = Math.Min(fullW, Math.Max(_notchIsland.Width, (int)(60 * scale))), startH = notch ? _rect.Height : 0;
+        int startW = Math.Min(fullW, Math.Max(_notchIsland.Width, (int)(60 * scale))), startH = _rect.Height;
         int w = (int)(startW + (fullW - startW) * grow), h = (int)(startH + (fullH - startH) * grow);
         int left = x + (fullW - w) / 2;
         PlaceEars(left / scale, (left + w) / scale, notch);
@@ -794,11 +809,11 @@ public sealed partial class TopBarWindow : Window
         bool notch = NotchLook;
         Ui.Dark = notch || _dark;
         double pad = 16; // один и тот же отступ со всех сторон у любого события
-        var frame = new Border { Padding = new Thickness(pad, notch ? 10 : pad - 4, pad, pad - 2), Child = content, Background = Ui.Clear, Width = width, VerticalAlignment = VerticalAlignment.Top };
+        var frame = new Border { Padding = new Thickness(pad, 10, pad, pad - 2), Child = content, Background = Ui.Clear, Width = width, VerticalAlignment = VerticalAlignment.Top };
         frame.Measure(new Windows.Foundation.Size(width, 600));
         _notchIsland = Anchor(Island);
         _notchW = width;
-        _notchH = Math.Max(Math.Ceiling(frame.DesiredSize.Height), notch ? Root.Height : 30);
+        _notchH = Math.Max(Math.Ceiling(frame.DesiredSize.Height), Root.Height);
         _notchHold = DateTime.Now.AddSeconds(seconds);
         _eventClick = click;
         frame.Tapped += (_, _) => { Action? run = _eventClick; CloseNotch(); run?.Invoke(); };
@@ -809,7 +824,7 @@ public sealed partial class TopBarWindow : Window
     /// <summary>Короткое событие в одну строку: значок, что случилось и подробность.</summary>
     internal void ShowLine(string glyph, string title, string detail, double seconds)
     {
-        if (_notchKind == 1) return;
+        if (_notchKind == 1 || !NotchLook) return; // события в поле — поведение «капли»; у прозрачного вида их нет
         Ui.Dark = NotchLook || _dark;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         FontIcon mark = Ui.Icon(glyph, 14);

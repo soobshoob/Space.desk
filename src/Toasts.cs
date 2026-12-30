@@ -642,8 +642,9 @@ internal sealed class ToastPopup : GlassPopup
             note.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(note);
         }
+        panel.Children.Add(Sounds.VolumeRow(dark));
         panel.Children.Add(Ui.Row("\uE713", L.T("Уведомления в Windows"), L.T("открыть"), () => { HidePopup(); Toasts.OpenSettings(); }));
-        Present(panel, 330, 420, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
+        Present(panel, 330, 470, (w, h) => Below(_anchor, w, h, alignRight: true), dark);
     }
 
     private void Section(StackPanel panel, string mode, string title, string hint, bool dark)

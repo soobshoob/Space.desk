@@ -12,6 +12,8 @@ public sealed class Settings
     public string DockTheme { get; set; } = "auto";  // auto (контраст с фоном) | match (как фон) | light | dark
     public bool Compact { get; set; } = false;
     public string? SpotTheme { get; set; }            // поиск, уведомления: те же значения; null — как у дока (до версии 1.11)
+    public int NotifyVolume { get; set; } = 100;       // громкость звуков уведомлений, в процентах
+    public int DockZoom { get; set; } = 100;          // размер дока, в процентах (70–150)
     public int DockGap { get; set; } = 14;            // «оставлять место»: расстояние от окон до дока
     [System.Text.Json.Serialization.JsonIgnore] public string CenterTheme => SpotTheme ?? DockTheme;
     public List<TileSpec>? NotchTiles { get; set; }    // плитки «Главной»; null — набор по умолчанию

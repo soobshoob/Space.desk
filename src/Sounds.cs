@@ -60,7 +60,7 @@ internal static class Sounds
 
     // ---------- что сейчас выбрано ----------
 
-    private static bool Active => App.Settings.SoundSet != Windows || App.Settings.SoundOwn.Count > 0;
+    private static bool Active => App.Settings.NotifyVolume < 100 || (App.Settings.SoundSet != Windows || App.Settings.SoundOwn.Count > 0);
 
     /// <summary>Папки с наборами пользователя.</summary>
     public static List<string> Mine()
@@ -93,10 +93,86 @@ internal static class Sounds
                 using RegistryKey? key = Registry.CurrentUser.OpenSubKey(Root + Events.First(e => e.id == id).keys[0] + @"\.Current");
                 file = Environment.ExpandEnvironmentVariables(key?.GetValue("") as string ?? "");
             }
+            if (IsNotify(id) && file.Length > 0) file = Quiet(file, id + "-play");
             PlaySoundW(null, IntPtr.Zero, 0);
             if (file.Length > 0) PlaySoundW(file, IntPtr.Zero, 0x20000 | 0x1 | 0x2 | 0x200000 /* файл, не ждать, без замены, громкость системных звуков */);
         }
         catch (Exception ex) { Log.Write("Звуки: " + ex.Message); }
+    }
+
+    // ---------- громкость уведомлений ----------
+    // В Windows у уведомлений нет своей громкости, есть только общая у всех системных звуков. Поэтому тише делаются сами
+    // файлы: для звуков уведомлений оболочка готовит копию с уменьшенной громкостью и подставляет её.
+
+    private static bool IsNotify(string id) => id is "notify" or "message" or "mail" or "shot";
+
+    /// <summary>Файл с громкостью из настроек: сам файл (100 %), пусто (0 %) или его тихая копия.</summary>
+    private static string Quiet(string file, string key)
+    {
+        int volume = Math.Clamp(App.Settings.NotifyVolume, 0, 100);
+        if (volume >= 100) return file;
+        if (volume == 0) return "";
+        try
+        {
+            string source = Environment.ExpandEnvironmentVariables(file);
+            if (!Path.IsPathRooted(source)) source = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Media", source);
+            byte[] data = File.ReadAllBytes(source);
+            if (data.Length < 44 || data[0] != 'R' || data[8] != 'W') return file;
+            int format = 0, bits = 0, at = 12, start = -1, length = 0;
+            while (at + 8 <= data.Length)
+            {
+                string id = System.Text.Encoding.ASCII.GetString(data, at, 4);
+                int size = BitConverter.ToInt32(data, at + 4);
+                if (id == "fmt ") { format = BitConverter.ToUInt16(data, at + 8); bits = BitConverter.ToUInt16(data, at + 22); if (format == 0xFFFE && size >= 26) format = BitConverter.ToUInt16(data, at + 32); }
+                if (id == "data") { start = at + 8; length = Math.Min(size, data.Length - start); break; }
+                at += 8 + size + (size & 1);
+            }
+            if (start < 0) return file;
+            double gain = Math.Pow(volume / 100.0, 2); // на слух громкость меняется не по прямой
+            if (format == 1 && bits == 16) for (int i = start; i + 1 < start + length; i += 2) BitConverter.GetBytes((short)(BitConverter.ToInt16(data, i) * gain)).CopyTo(data, i);
+            else if (format == 1 && bits == 8) for (int i = start; i < start + length; i++) data[i] = (byte)(128 + (data[i] - 128) * gain);
+            else if (format == 1 && bits == 24) for (int i = start; i + 2 < start + length; i += 3)
+            {
+                int v = (int)(((data[i] | data[i + 1] << 8 | (sbyte)data[i + 2] << 16)) * gain);
+                data[i] = (byte)v; data[i + 1] = (byte)(v >> 8); data[i + 2] = (byte)(v >> 16);
+            }
+            else if (format == 3 && bits == 32) for (int i = start; i + 3 < start + length; i += 4) BitConverter.GetBytes((float)(BitConverter.ToSingle(data, i) * gain)).CopyTo(data, i);
+            else return file;
+            string folder = Path.Combine(Folder, "volume");
+            Directory.CreateDirectory(folder);
+            string target = Path.Combine(folder, key + ".wav");
+            File.WriteAllBytes(target, data);
+            return target;
+        }
+        catch (Exception ex) { Log.Write("Звуки, громкость: " + ex.Message); return file; }
+    }
+
+    /// <summary>Ползунок «Громкость уведомлений»: только их звуки, остальная система не меняется.</summary>
+    public static FrameworkElement VolumeRow(bool dark)
+    {
+        Ui.Dark = dark;
+        Settings s = App.Settings;
+        var row = new Grid { ColumnSpacing = 10, MinHeight = 40, Margin = new Thickness(4, 2, 4, 2) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        name.Children.Add(Ui.Icon("\uE767", 15));
+        name.Children.Add(Ui.Text(L.T("Громкость уведомлений"), 13.5));
+        row.Children.Add(name);
+        TextBlock value = Ui.Text(s.NotifyVolume + " %", 12.5, false, 0.6);
+        value.Width = 44;
+        value.TextAlignment = TextAlignment.Right;
+        var slider = new Slider { Minimum = 0, Maximum = 100, StepFrequency = 5, Value = s.NotifyVolume, VerticalAlignment = VerticalAlignment.Center };
+        slider.ValueChanged += (_, e) => { s.NotifyVolume = (int)e.NewValue; value.Text = s.NotifyVolume + " %"; };
+        // Применяем и даём послушать, когда ползунок отпустили.
+        slider.PointerCaptureLost += (_, _) => { s.Save(); Apply(); Play("notify"); };
+        slider.KeyUp += (_, _) => { s.Save(); Apply(); Play("notify"); };
+        Grid.SetColumn(slider, 1);
+        row.Children.Add(slider);
+        Grid.SetColumn(value, 2);
+        row.Children.Add(value);
+        return row;
     }
 
     // ---------- реестр ----------
@@ -164,7 +240,13 @@ internal static class Sounds
             string? file = PathOf(e.id);
             // «Не беспокоить» относится и к звуку: иначе карточки нет, а сигнал слышен.
             if (!ToastMode.On && e.id is ("notify" or "message" or "mail")) file = "";
-            foreach (string name in e.keys) Write(name, file ?? s.SoundBackup.GetValueOrDefault(name));
+            int n = 0;
+            foreach (string name in e.keys)
+            {
+                string? target = file ?? s.SoundBackup.GetValueOrDefault(name);
+                if (IsNotify(e.id) && !string.IsNullOrEmpty(target)) target = Quiet(target, e.id + n++);
+                Write(name, target);
+            }
         }
     }
 
@@ -370,6 +452,7 @@ internal static class Sounds
         note.TextWrapping = TextWrapping.Wrap;
         page.Children.Add(note);
 
+        page.Children.Add(VolumeRow(dark));
         page.Children.Add(Ui.Row("\uE8FD", L.T("Каждый звук отдельно"), _details ? "▴" : "▾", () => { _details = !_details; rebuild(); }));
         if (_details)
         {

@@ -532,22 +532,34 @@ internal static class Shelf
         }
     }
 
-    private static readonly List<Catcher> Catchers = new(); // держим ссылки: Windows помнит только указатель
+    private static readonly Dictionary<IntPtr, Catcher> Catchers = new(); // держим ссылки: Windows помнит только указатель
+    private static bool _ole;
 
-    /// <summary>Окно начинает принимать файлы там, где hit(x, y) — экранные точки — отвечает «да».</summary>
+    /// <summary>
+    /// Окно и все его внутренние окна начинают принимать файлы там, где hit(x, y) — экранные точки — отвечает «да».
+    /// Вызывается повторно: окна, которые уже наши, не трогаются, новые и перехваченные XAML — забираются.
+    /// </summary>
     public static void Catch(IntPtr hwnd, Func<int, int, bool> hit)
     {
         try
         {
-            int ole = OleInitialize(IntPtr.Zero); // без этого Windows не даёт окну принимать перетаскивание
-            if (ole < 0) Log.Write("Полка: OleInitialize, код 0x" + ole.ToString("X"));
-            // Внутренние окна XAML принимают перетаскивание сами и отвечают «нельзя»: снимаем их приём, остаётся наш.
-            EnumChildWindows(hwnd, (child, _) => { RevokeDragDrop(child); return true; }, IntPtr.Zero);
-            RevokeDragDrop(hwnd);
-            var catcher = new Catcher { Hit = hit };
-            Catchers.Add(catcher);
-            int result = RegisterDragDrop(hwnd, catcher);
-            Log.Write("Полка: приём файлов в окне полосы " + (result == 0 ? "включён" : "не включился, код 0x" + result.ToString("X")));
+            if (!_ole) { _ole = true; int ole = OleInitialize(IntPtr.Zero); if (ole < 0) Log.Write("Полка: OleInitialize, код 0x" + ole.ToString("X")); } // без этого Windows не даёт окну принимать перетаскивание
+            var windows = new List<IntPtr> { hwnd };
+            EnumChildWindows(hwnd, (child, _) => { windows.Add(child); return true; }, IntPtr.Zero);
+            int taken = 0;
+            foreach (IntPtr window in windows)
+            {
+                if (!Catchers.TryGetValue(window, out Catcher? catcher)) catcher = new Catcher { Hit = hit };
+                int result = RegisterDragDrop(window, catcher);
+                if (result == unchecked((int)0x80040101) && !Catchers.ContainsKey(window))
+                {
+                    // Приём уже занят (его поставил XAML и отвечает «нельзя»): снимаем и ставим свой.
+                    RevokeDragDrop(window);
+                    result = RegisterDragDrop(window, catcher);
+                }
+                if (result == 0) { Catchers[window] = catcher; taken++; }
+            }
+            if (taken > 0) Log.Write($"Полка: приём файлов включён, окон {taken} из {windows.Count}");
         }
         catch (Exception ex) { Log.Write("Полка, приём: " + ex.Message); }
     }

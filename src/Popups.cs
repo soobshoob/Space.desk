@@ -276,7 +276,7 @@ internal sealed class SettingsPopup : GlassPopup
     private static readonly Dictionary<string, string> Glyphs = new()
     {
         ["Жидкое стекло"] = "\uE81E", ["Прозрачность"] = "\uEB42", ["Размер текста"] = "\uE8D2", ["Значки трея"] = "\uE70D", ["Значки дока"] = "\uE71D",
-        ["Значок программы"] = "\uE790", ["Заметки"] = "\uE70B", ["Верхняя полоса"] = "\uE8A1", ["Док и «Пуск»"] = "\uE771", ["Поиск и уведомления"] = "\uE721", ["Расстояние от окон до дока"] = "\uE745", ["Обои по времени суток"] = "\uE91B",
+        ["Значок программы"] = "\uE790", ["Заметки"] = "\uE70B", ["Верхняя полоса"] = "\uE8A1", ["Док и «Пуск»"] = "\uE771", ["Поиск и уведомления"] = "\uE721", ["Размер дока"] = "\uE740", ["Обои по времени суток"] = "\uE91B",
         ["Днём"] = "\uE706", ["Ночью"] = "\uE708", ["Смена"] = "\uE823", ["Кнопки слева"] = "\uE8FD", ["Высота"] = "\uE740", ["Заряд"] = "\uE83F",
         ["Кнопка «Не засыпать»"] = "\uEC32", ["Город для погоды"] = "\uE707", ["Часы"] = "\uE823", ["Формат даты и времени"] = "\uE787", ["Док"] = "\uE75B",
         ["Док всегда поверх окон"] = "\uE718", ["Док на мониторах"] = "\uE7F4", ["Плитки окон"] = "\uF0E2", ["Просвет между окнами"] = "\uE799",
@@ -526,19 +526,19 @@ internal sealed class SettingsPopup : GlassPopup
             gapRow.Children.Add(gap);
             gapRow.Children.Add(gapValue);
 
-            TextBlock dockGapValue = Ui.Text(s.DockGap + " px", 12.5, false, 0.6);
-            dockGapValue.Width = 40;
+            TextBlock dockGapValue = Ui.Text(s.DockZoom + " %", 12.5, false, 0.6);
+            dockGapValue.Width = 46;
             dockGapValue.TextAlignment = TextAlignment.Right;
             dockGapValue.VerticalAlignment = VerticalAlignment.Center;
-            var dockGap = new Slider { Minimum = 0, Maximum = 60, StepFrequency = 1, Value = s.DockGap, Width = 170 };
-            dockGap.ValueChanged += (_, e) => { s.DockGap = (int)e.NewValue; dockGapValue.Text = s.DockGap + " px"; App.ApplySettings(); };
+            var dockGap = new Slider { Minimum = 70, Maximum = 150, StepFrequency = 5, Value = s.DockZoom, Width = 170 };
+            dockGap.ValueChanged += (_, e) => { s.DockZoom = (int)e.NewValue; dockGapValue.Text = s.DockZoom + " %"; App.ApplySettings(); };
             dockGap.PointerCaptureLost += (_, _) => s.Save();
             var dockGapRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             dockGapRow.Children.Add(dockGap);
             dockGapRow.Children.Add(dockGapValue);
             panel.Children.Add(Group(
                 Wide(L.T("Док"), Ui.Seg(new[] { (L.T("Прятать под окном"), "smart"), (L.T("Всегда прятать"), "always"), (L.T("Оставлять место"), "reserve") }, s.DockMode, dark, v => Change(() => s.DockMode = v), stretch: true)),
-                s.DockMode == "reserve" ? Row(L.T("Расстояние от окон до дока"), dockGapRow) : null,
+                Row(L.T("Размер дока"), dockGapRow),
                 Row(L.T("Док всегда поверх окон"), Switch(s.DockMode == "top", v => Change(() => s.DockMode = v ? "top" : "smart"))),
                 Wide(L.T("Док на мониторах"), Ui.Seg(new[] { (L.T("Только главный"), "primary"), (L.T("Где курсор"), "cursor"), (L.T("На каждом"), "all") }, s.DockScreens, dark, v => Change(() => s.DockScreens = v), stretch: true))));
             panel.Children.Add(Group(

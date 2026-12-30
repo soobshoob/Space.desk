@@ -129,8 +129,15 @@ public sealed partial class DockWindow : Window
         TailDivider.Visibility = extra;
 
         Items.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        _width = (int)Math.Ceiling(Math.Max(Items.DesiredSize.Width, 200) * scale);
-        _height = (int)Math.Ceiling(64 * scale);
+        // Размер дока: содержимое раскладывается как обычно и целиком увеличивается, окно — вместе с ним.
+        double zoom = Math.Clamp(App.Settings.DockZoom, 70, 150) / 100.0, wide = Math.Max(Items.DesiredSize.Width, 200);
+        Root.Width = wide;
+        Root.Height = 64;
+        Root.HorizontalAlignment = HorizontalAlignment.Left;
+        Root.VerticalAlignment = VerticalAlignment.Top;
+        Root.RenderTransform = new Microsoft.UI.Xaml.Media.ScaleTransform { ScaleX = zoom, ScaleY = zoom };
+        _width = (int)Math.Ceiling(wide * scale * zoom);
+        _height = (int)Math.Ceiling(64 * scale * zoom);
         int margin = (int)Math.Round(MarginBottom * scale);
 
         int left = _monitor.Left + (_monitor.Width - _width) / 2;
@@ -140,7 +147,7 @@ public sealed partial class DockWindow : Window
 
         if (App.Settings.DockMode == "reserve")
         {
-            int gap = (int)Math.Round(Math.Clamp(App.Settings.DockGap, 0, 60) * scale);
+            int gap = margin; // расстояние от окон до дока постоянное, такое же, как от дока до края экрана
             _appBar.Reserve(ABE_BOTTOM, _monitor, _height + margin + gap);
             int bottom = InfoOf(_current).rcWork.Bottom;
             if (bottom != _workBottom)
@@ -160,7 +167,7 @@ public sealed partial class DockWindow : Window
         _targetTop = _wantShown ? _shown.Top : _hiddenTop;
         if (!_slide.IsEnabled) _currentTop = _targetTop;
         SetWindowPos(_hwnd, IntPtr.Zero, left, _currentTop, _width, _height, SWP_NOZORDER | SWP_NOACTIVATE);
-        PanelWindow.Round(_hwnd, _width, _height, DockRadius * scale);
+        PanelWindow.Round(_hwnd, _width, _height, DockRadius * scale * zoom);
     }
 
     private void Tick()
