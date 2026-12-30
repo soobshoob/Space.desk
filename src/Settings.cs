@@ -14,6 +14,7 @@ public sealed class Settings
     public string? SpotTheme { get; set; }            // поиск, уведомления: те же значения; null — как у дока (до версии 1.11)
     public int DockGap { get; set; } = 14;            // «оставлять место»: расстояние от окон до дока
     [System.Text.Json.Serialization.JsonIgnore] public string CenterTheme => SpotTheme ?? DockTheme;
+    public bool ShotSound { get; set; } = true;        // звук на уведомление о снимке экрана
     public string SpotKey { get; set; } = "Alt+Space"; // чем открывается быстрый поиск
     public Dictionary<string, string> CommandNames { get; set; } = new(); // свои названия команд поиска: команда → слова через пробел
     public string DockMode { get; set; } = "smart";  // smart | always | reserve | top

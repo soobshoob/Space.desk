@@ -284,7 +284,7 @@ internal sealed class SettingsPopup : GlassPopup
         ["Переход"] = "\uE8AB", ["Блокировать компьютер после заставки"] = "\uE72E", ["Проверка"] = "\uE768", ["Файловый менеджер"] = "\uE8B7",
         ["Клавиша Win открывает «Пуск» оболочки"] = "\uE765", ["Поиск на мониторе с курсором"] = "\uE7F4", ["Английская раскладка в поиске"] = "\uE8C1", ["Предпросмотр файлов в поиске"] = "\uE8FF",
         ["Уведомления в стиле оболочки"] = "\uEA8F", ["Уведомления в Windows"] = "\uE7E7", ["В Windows они выключены"] = "\uE7E7", ["Свой переключатель окон Alt+Tab"] = "\uE7C4",
-        ["Прятать системный индикатор громкости"] = "\uE767", ["Свой список значков трея"] = "\uE70D", ["Скрывать панель задач Windows"] = "\uE75B", ["Запускать вместе с Windows"] = "\uE7E8", ["Сообщать об обновлениях"] = "\uE895",
+        ["Прятать системный индикатор громкости"] = "\uE767", ["Свой список значков трея"] = "\uE70D", ["Скрывать панель задач Windows"] = "\uE75B", ["Запускать вместе с Windows"] = "\uE7E8", ["Сообщать об обновлениях"] = "\uE895", ["Звук при снимке экрана"] = "\uE722",
     };
 
     private static UIElement Name(string title, string? hint)
@@ -722,6 +722,7 @@ internal sealed class SettingsPopup : GlassPopup
             rows.Add(Row(L.T("Прятать системный индикатор громкости"), Switch(s.HideSystemOsd, v => Change(() => s.HideSystemOsd = v))));
             rows.Add(Row(L.T("Свой список значков трея"), Switch(s.OwnTray, v => Change(() => { s.OwnTray = v; if (v) TrayHost.Start(); else TrayHost.Stop(); }))));
             rows.Add(Row(L.T("Скрывать панель задач Windows"), Switch(s.HideTaskbar, v => Change(() => s.HideTaskbar = v))));
+            rows.Add(Row(L.T("Звук при снимке экрана"), Switch(s.ShotSound, v => Change(() => s.ShotSound = v)), L.T("Уведомление «Ножниц» приходит без звука; оболочка добавляет звук уведомления из выбранного набора.")));
             rows.Add(Row(L.T("Запускать вместе с Windows"), Switch(Autostart.Enabled, v => Autostart.Enabled = v)));
             rows.Add(Row(L.T("Сообщать об обновлениях"), Switch(s.UpdateNotify, v => Change(() => s.UpdateNotify = v)), L.T("Раз в сутки программа спрашивает у GitHub номер последней версии. Данные не отправляются.")));
             panel.Children.Add(Group(rows.ToArray()));
