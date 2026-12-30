@@ -160,9 +160,13 @@ internal static class DeviceWatch
 /// </summary>
 internal sealed class NotchView
 {
-    public const int Sys = 0, Net = 1, Tunes = 2, Sky = 3, Clip = 4, ShelfTab = 5, Home = 6, Notify = 7;
+    public const int Sys = 0, Net = 1, Tunes = 2, Sky = 3, Clip = 4, ShelfTab = 5, Home = 6, Notify = 7, Cal = 8;
     public const double Width = 460, Side = 24, Cell = 76, Gap = 8, Columns = 5;
-    private static readonly int[] Tabs = { Home, Notify, Clip, ShelfTab };
+    private static readonly int[] Tabs = { Home, Notify, Clip, ShelfTab, Tunes, Cal, Sky, Sys, Net };
+    private static string Glyph(int page) => page switch
+    {
+        Notify => "\uEA8F", Clip => "\uE8C8", ShelfTab => "\uE7B8", Tunes => "\uE8D6", Cal => "\uE787", Sky => "\uE9CA", Sys => "\uE950", Net => "\uE701", _ => "\uE80F",
+    };
 
     private readonly Grid _root = new() { Width = Width, Background = Ui.Clear, VerticalAlignment = VerticalAlignment.Top };
     private readonly Grid _head = new();
@@ -189,7 +193,7 @@ internal sealed class NotchView
     public static string Name(int page) => page switch
     {
         Sys => L.T("Система"), Net => L.T("Сеть"), Tunes => L.T("Музыка"), Sky => L.T("Погода"),
-        Clip => L.T("Буфер"), ShelfTab => L.T("Полка"), Notify => L.T("Уведомления"), _ => L.T("Главная"),
+        Clip => L.T("Буфер"), ShelfTab => L.T("Полка"), Notify => L.T("Уведомления"), Cal => L.T("Календарь"), _ => L.T("Главная"),
     };
 
     public NotchView()
@@ -210,8 +214,7 @@ internal sealed class NotchView
         {
             if (ScrollList.JustScrolled) return;
             var props = e.GetCurrentPoint(_root).Properties;
-            if (!props.IsHorizontalMouseWheel && Page != Home && Array.IndexOf(Tabs, Page) < 0) return;
-            if (!props.IsHorizontalMouseWheel && Page is Notify or Clip or ShelfTab) return; // там колесо крутит список
+            if (!props.IsHorizontalMouseWheel && Page is Notify or Clip or ShelfTab or Cal or Net) return; // там колесо крутит список
             _swipe += props.MouseWheelDelta;
             if (Math.Abs(_swipe) < 110 || (DateTime.Now - _lastWheel).TotalMilliseconds < 280) return;
             bool next = props.IsHorizontalMouseWheel ? _swipe > 0 : _swipe < 0;
@@ -279,18 +282,25 @@ internal sealed class NotchView
         _head.Height = _headHeight;
         _head.Margin = new Thickness(Side - 8, 0, Side - 8, 0);
         int count = NotifyLog.Items.Count;
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        // Все страницы в одну строку: значки, у открытой — ещё и название.
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
         foreach (int tab in Tabs)
         {
             bool on = tab == Page;
-            string label = Name(tab) + (tab == Notify && count > 0 ? " · " + count : tab == ShelfTab && Shelf.Items.Count > 0 ? " · " + Shelf.Items.Count : "");
-            TextBlock text = Ui.Text(label, 12, on, on ? 1 : 0.6);
+            int badge = tab == Notify ? count : tab == ShelfTab ? Shelf.Items.Count : 0;
+            var inner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            FontIcon icon = Ui.Icon(Glyph(tab), 12.5);
+            icon.Opacity = on ? 1 : 0.6;
+            if (on && Ui.Accent(Glyph(tab)) is { } tint) icon.Foreground = tint;
+            inner.Children.Add(icon);
+            if (on) inner.Children.Add(Ui.Text(Name(tab), 12, true));
+            if (badge > 0) inner.Children.Add(Ui.Text(badge.ToString(), 11, false, 0.6));
             int target = tab;
-            Button button = Ui.Flat(text, () => Go(target), 10, 9, 4);
+            Button button = Ui.Flat(inner, () => Go(target), 10, on ? 10 : 8, 5);
             if (on) button.Background = Ui.Press;
+            ToolTipService.SetToolTip(button, Name(tab));
             tabs.Children.Add(button);
         }
-        if (Array.IndexOf(Tabs, Page) < 0) tabs.Children.Add(Ui.Text("›  " + Name(Page), 12, true));
         _head.Children.Add(tabs);
         if (Page == Home)
         {
@@ -322,6 +332,7 @@ internal sealed class NotchView
                 content = both;
                 height = Lyrics.Has ? 250 : 170;
                 break;
+            case Cal: content = Panes.Calendar(_dark).Root; height = 300; break;
             case Sys: content = (_system ??= new SystemPage(_dark)).Root; _system.Update(); break;
             case Net: SystemInfo.UpdateNetwork(); content = (_network ??= new NetworkPage(_dark)).Root; _network.Update(); break;
             default: content = (_weather ??= new WeatherPage(_dark)).Root; _weather.Update(); break;
@@ -534,6 +545,7 @@ internal sealed class NotchView
         try { content = Content(spec, w, h, out click); }
         catch (Exception ex) { content = Ui.Text(ex.Message, 10); }
         if (w == 1 && h == 1) content.HorizontalAlignment = HorizontalAlignment.Center;
+        content.VerticalAlignment = VerticalAlignment.Center; // содержимое стоит по середине плитки, а не прижато кверху
         var pad = new Border { Padding = new Thickness(w == 1 ? 6 : 12, h == 1 ? 8 : 12, w == 1 ? 6 : 12, h == 1 ? 8 : 12), Child = content };
         tile.Children.Add(pad);
         if (_edit)
@@ -612,98 +624,153 @@ internal sealed class NotchView
                 click = () => Go(Tunes);
                 bool any = Media.Title.Length > 0;
                 Button Key(string glyph, double size, Action run) { Button b = Ui.Flat(Ui.Icon(glyph, size), run, 10, 7, 6); b.Tapped += (_, e) => e.Handled = true; return b; }
-                Button play = Key(Media.Playing ? "\uE769" : "\uE768", 15, () => _ = Media.ToggleAsync());
-                if (w == 1) return any ? play : IconTile("\uE8D6", null);
-                var cover = new Border { CornerRadius = new CornerRadius(h == 1 ? 8 : 10), Background = Ui.Press, VerticalAlignment = VerticalAlignment.Top };
-                cover.Width = cover.Height = h == 1 ? 44 : w == 2 ? 56 : 64;
+                Button play = Key(Media.Playing ? "\uE769" : "\uE768", 16, () => _ = Media.ToggleAsync());
+                if (w == 1) return any ? play : IconTile("\uE8D6", null, "music");
+                if (!any) return IconTile("\uE8D6", L.T("Сейчас ничего не играет"), "music");
+                double side = h == 1 ? 52 : w == 2 ? 62 : h >= 3 ? 104 : 88;
+                var cover = new Border { CornerRadius = new CornerRadius(h == 1 ? 9 : 12), Background = Ui.Press, Width = side, Height = side, VerticalAlignment = VerticalAlignment.Center };
                 if (Media.Cover != null) cover.Child = new Image { Source = Media.Cover, Stretch = Stretch.UniformToFill };
-                else cover.Child = Ui.Icon("\uE8D6", 18);
-                TextBlock title = Ui.Text(any ? Media.Title : L.T("Сейчас ничего не играет"), any ? 13 : 12, any, any ? 1 : 0.6);
-                TextBlock artist = Small(Media.Artist);
-                var keys = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, Margin = new Thickness(-7, 0, 0, 0) };
-                if (any) { keys.Children.Add(Key("\uE892", 12, () => _ = Media.SkipAsync(false))); keys.Children.Add(play); keys.Children.Add(Key("\uE893", 12, () => _ = Media.SkipAsync(true))); }
-                var row = new Grid { ColumnSpacing = 10 };
+                else cover.Child = Ui.Icon("\uE8D6", 20);
+                TextBlock title = Ui.Text(Media.Title, h == 1 ? 12.5 : 13.5, true);
+                if (h > 1 && w > 2) { title.TextWrapping = TextWrapping.Wrap; title.MaxLines = 2; }
+                TextBlock artist = Small(Media.Artist, 0.65);
+                var keys = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(-7, 2, 0, 0) };
+                keys.Children.Add(Key("\uE892", 13, () => _ = Media.SkipAsync(false)));
+                keys.Children.Add(play);
+                keys.Children.Add(Key("\uE893", 13, () => _ = Media.SkipAsync(true)));
+                var row = new Grid { ColumnSpacing = 12 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.Children.Add(cover);
-                FrameworkElement side = h == 1 ? Stack(title, artist) : w == 2 ? Stack(title, artist) : Stack(title, artist, keys);
-                Grid.SetColumn(side, 1);
-                row.Children.Add(side);
-                if (h == 1) { if (any) { row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); Grid.SetColumn(play, 2); row.Children.Add(play); } return row; }
-                var whole = new StackPanel { Spacing = 6 };
+                FrameworkElement texts = h == 1 || w == 2 ? Stack(title, artist) : Stack(title, artist, keys);
+                Grid.SetColumn(texts, 1);
+                row.Children.Add(texts);
+                if (h == 1) { row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); Grid.SetColumn(play, 2); row.Children.Add(play); return row; }
+                var whole = new StackPanel { Spacing = 8 };
                 whole.Children.Add(row);
-                if (w == 2) whole.Children.Add(keys);
-                else
+                if (w == 2) { keys.HorizontalAlignment = HorizontalAlignment.Center; keys.Margin = new Thickness(0); whole.Children.Add(keys); return whole; }
+                // Полоса: сколько песни прошло.
+                var (position, length) = Media.Timeline();
+                if (length.TotalSeconds > 1)
                 {
-                    var words = new StackPanel { Spacing = 2 };
-                    string none = "";
-                    FillLyrics(words, 0, h >= 3 ? 3 : 0, ref none, 12.5);
-                    if (words.Children.Count == 0 && any && App.Settings.Lyrics) words.Children.Add(Small("♪", 0.4));
-                    whole.Children.Add(words);
+                    var bar = new Grid { Height = 3, CornerRadius = new CornerRadius(1.5), Background = Ui.Press };
+                    bar.Children.Add(new Border { HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(1.5), Background = Ui.Accent("music") ?? Ui.Ink(_dark),
+                        Width = Math.Max(3, (w * Cell + (w - 1) * Gap - 24) * Math.Clamp(position.TotalSeconds / length.TotalSeconds, 0, 1)) });
+                    whole.Children.Add(bar);
                 }
+                var words = new StackPanel { Spacing = 2 };
+                string none = "";
+                FillLyrics(words, 0, h >= 3 ? 2 : 0, ref none, 12.5);
+                if (words.Children.Count > 0) whole.Children.Add(words);
                 return whole;
             }
             case "calendar":
             {
-                click = () => App.TopBar?.DebugOpen("clock");
+                click = () => Go(Cal);
                 DateTime now = DateTime.Now;
                 CultureInfo culture = L.Culture;
+                var format = culture.DateTimeFormat;
                 TextBlock day = Tint(Ui.Text(now.Day.ToString(), w == 1 ? 22 : 26, true), "calendar");
-                TextBlock week = Small(culture.DateTimeFormat.GetAbbreviatedDayName(now.DayOfWeek), 0.7);
+                TextBlock week = Small(format.GetAbbreviatedDayName(now.DayOfWeek), 0.7);
                 if (w == 1) { day.HorizontalAlignment = week.HorizontalAlignment = HorizontalAlignment.Center; return Stack(week, day); }
-                TextBlock month = Ui.Text(culture.DateTimeFormat.GetMonthName(now.Month), 12.5, true);
-                var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-                top.Children.Add(day);
-                top.Children.Add(Stack(month, Small(culture.DateTimeFormat.GetDayName(now.DayOfWeek))));
-                if (h == 1) return top;
-                var strip = new Grid { Margin = new Thickness(0, 10, 0, 0) };
-                DateTime monday = now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
-                for (int i = 0; i < 7; i++)
+                if (h == 1)
                 {
-                    strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    DateTime d = monday.AddDays(i);
-                    bool today = d == now.Date;
-                    TextBlock number = Ui.Text(d.Day.ToString(), 11.5, today, today ? 1 : 0.55);
-                    number.HorizontalAlignment = HorizontalAlignment.Center;
-                    var cell = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(0, 3, 0, 3), Child = number, Background = today ? new SolidColorBrush(Color.FromArgb(255, 0x37, 0x8A, 0xDD)) : null };
-                    if (today) number.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255));
-                    Grid.SetColumn(cell, i);
-                    strip.Children.Add(cell);
+                    var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+                    top.Children.Add(day);
+                    top.Children.Add(Stack(Ui.Text(format.GetMonthName(now.Month), 12.5, true), Small(format.GetDayName(now.DayOfWeek))));
+                    return top;
                 }
-                var both = new StackPanel();
-                both.Children.Add(top);
-                both.Children.Add(strip);
-                return both;
+                // Месяц целиком: неделя с понедельника, сегодня выделено.
+                var month = new Grid { RowSpacing = 1 };
+                for (int c = 0; c < 7; c++) month.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                DateTime first = new DateTime(now.Year, now.Month, 1), start = first.AddDays(-(((int)first.DayOfWeek + 6) % 7));
+                int weeks = (int)Math.Ceiling((((int)first.DayOfWeek + 6) % 7 + DateTime.DaysInMonth(now.Year, now.Month)) / 7.0);
+                for (int r = 0; r < weeks + 2; r++) month.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                TextBlock name = Tint(Ui.Text(format.GetMonthName(now.Month) + " " + now.Year, 12, true), "calendar");
+                name.Margin = new Thickness(3, 0, 0, 3);
+                Grid.SetColumnSpan(name, 7);
+                month.Children.Add(name);
+                for (int c = 0; c < 7; c++)
+                {
+                    string letter = format.GetShortestDayName((DayOfWeek)((c + 1) % 7));
+                    TextBlock head = Centered(Ui.Text(letter.Substring(0, Math.Min(2, letter.Length)), 9.5, false, 0.45));
+                    Grid.SetRow(head, 1); Grid.SetColumn(head, c);
+                    month.Children.Add(head);
+                }
+                for (int i = 0; i < weeks * 7; i++)
+                {
+                    DateTime d = start.AddDays(i);
+                    bool today = d == now.Date, other = d.Month != now.Month;
+                    TextBlock number = Centered(Ui.Text(d.Day.ToString(), 10.5, today, other ? 0.25 : today ? 1 : 0.8));
+                    var cell = new Border { CornerRadius = new CornerRadius(7), Height = weeks > 5 ? 15 : 17, Child = number, Background = today ? new SolidColorBrush(Color.FromArgb(255, 0x37, 0x8A, 0xDD)) : null };
+                    if (today) number.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255));
+                    Grid.SetRow(cell, 2 + i / 7); Grid.SetColumn(cell, i % 7);
+                    month.Children.Add(cell);
+                }
+                return month;
             }
             case "weather":
             {
                 click = () => Go(Sky);
                 Forecast? f = Weather.Current;
-                TextBlock temp = Ui.Text(f == null ? "…" : Weather.Deg(f.Temp) + "°", w == 1 ? 20 : 24, true);
+                TextBlock temp = Ui.Text(f == null ? "…" : Weather.Deg(f.Temp) + "°", w == 1 ? 20 : h == 1 ? 22 : 28, true);
                 Tint(temp, "weather");
                 if (w == 1) { temp.HorizontalAlignment = HorizontalAlignment.Center; return Stack(temp, Centered(Small(Weather.Place))); }
                 TextBlock place = Ui.Text(Weather.Place, 12.5, true);
-                TextBlock what = Small(f == null ? L.T("погода загружается") : Weather.Describe(f.Code));
-                if (h == 1) { var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 }; line.Children.Add(temp); line.Children.Add(Stack(place, what)); return line; }
-                string range = f is { Days.Count: > 0 } ? $"↑ {Weather.Deg(f.Days[0].max)}°   ↓ {Weather.Deg(f.Days[0].min)}°   ☂ {f.Days[0].rain} %" : "";
-                return Stack(place, temp, what, Small(range, 0.5));
+                TextBlock what = Small(f == null ? L.T("погода загружается") : Weather.Describe(f.Code), 0.7);
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+                line.Children.Add(temp);
+                line.Children.Add(Stack(place, what));
+                if (h == 1 || f == null) return line;
+                // Ниже — три ближайших дня.
+                var days = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+                int shown = 0;
+                foreach (var d in f.Days.Take(3))
+                {
+                    days.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    FrameworkElement one = Stack(Centered(Small(shown == 0 ? L.T("сегодня") : L.Culture.DateTimeFormat.GetAbbreviatedDayName(d.day.DayOfWeek), 0.55)),
+                        Centered(Ui.Text(Weather.Deg(d.max) + "°", 12.5, true)), Centered(Small(Weather.Deg(d.min) + "°", 0.5)), Centered(Small(d.rain + "%", 0.45)));
+                    Grid.SetColumn(one, shown++);
+                    days.Children.Add(one);
+                }
+                var all = new StackPanel();
+                all.Children.Add(line);
+                all.Children.Add(days);
+                return all;
             }
             case "system":
             {
                 click = () => Go(Sys);
                 var (used, total) = SystemInfo.Memory();
-                string cpu = SystemInfo.CpuCached() + " %", ram = $"{used:0.#}{L.T(" из ")}{total:0}{L.T(" ГБ")}";
+                int load = SystemInfo.CpuCached();
+                string cpu = load + " %", ram = $"{used:0.#}{L.T(" из ")}{total:0}{L.T(" ГБ")}";
                 if (w == 1) return Stack(Centered(Small(L.T("ЦП"))), Centered(Tint(Ui.Text(cpu, 15, true), "cpu")));
-                var grid = new Grid { ColumnSpacing = 12 };
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                grid.Children.Add(Stack(Small(L.T("ЦП")), Tint(Ui.Text(cpu, 15, true), "cpu")));
-                FrameworkElement memory = Stack(Small(L.T("ОЗУ")), Tint(Ui.Text(ram, h == 1 ? 13 : 15, true), "ram"));
-                Grid.SetColumn(memory, 1);
-                grid.Children.Add(memory);
-                if (h == 1) return grid;
+                FrameworkElement Meter(string label, string value, double share, string key)
+                {
+                    var bar = new Grid { Height = 3, CornerRadius = new CornerRadius(1.5), Background = Ui.Press, Margin = new Thickness(0, 4, 0, 0) };
+                    bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Clamp(share, 0.02, 1), GridUnitType.Star) });
+                    bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - Math.Clamp(share, 0.02, 1), GridUnitType.Star) });
+                    bar.Children.Add(new Border { CornerRadius = new CornerRadius(1.5), Background = Ui.Accent(key) ?? Ui.Ink(_dark) });
+                    var top = new Grid();
+                    top.Children.Add(Small(label));
+                    TextBlock number = Tint(Ui.Text(value, 12.5, true), key);
+                    number.HorizontalAlignment = HorizontalAlignment.Right;
+                    top.Children.Add(number);
+                    return Stack(top, bar);
+                }
+                var meters = new StackPanel { Spacing = h == 1 ? 7 : 10 };
+                meters.Children.Add(Meter(L.T("ЦП"), cpu, load / 100.0, "cpu"));
+                meters.Children.Add(Meter(L.T("ОЗУ"), ram, total > 0 ? used / total : 0, "ram"));
+                if (h == 1) return meters;
                 SystemInfo.UpdateNetwork();
-                return Stack(grid, Small($"↓ {SystemInfo.Rate(SystemInfo.DownRate)}   ↑ {SystemInfo.Rate(SystemInfo.UpRate)}", 0.55));
+                var net = new Grid();
+                net.Children.Add(Tint(Small("↓ " + SystemInfo.Rate(SystemInfo.DownRate), 0.7), "down"));
+                TextBlock up = Tint(Small("↑ " + SystemInfo.Rate(SystemInfo.UpRate), 0.7), "up");
+                up.HorizontalAlignment = HorizontalAlignment.Right;
+                net.Children.Add(up);
+                meters.Children.Add(net);
+                meters.Children.Add(Small(DateTime.Now.ToString("HH:mm") + "  ·  " + L.Culture.DateTimeFormat.GetDayName(DateTime.Now.DayOfWeek), 0.45));
+                return meters;
             }
             case "network":
             {

@@ -86,5 +86,8 @@
     </Grid>
     <!-- раскрытое центральное поле: растёт вниз из полосы в этом же окне -->
     <Grid x:Name="NotchHost" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" />
+    <!-- «ушки» капли: скругление наружу там, где она примыкает к верхнему краю экрана -->
+    <Path x:Name="EarLeft" Fill="Black" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed" Data="M0,0 L9,0 L9,9 A9,9 0 0 0 0,0 Z" />
+    <Path x:Name="EarRight" Fill="Black" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed" Data="M0,0 L9,0 A9,9 0 0 0 0,9 Z" />
     </Grid>
 </Window>

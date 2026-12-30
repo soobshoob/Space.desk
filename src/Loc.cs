@@ -549,6 +549,8 @@ internal static class L
         ["Название и исполнитель играющей песни уходят в открытую базу lrclib.net; вход в Spotify не нужен."] = ("Назва й виконавець пісні, що грає, надсилаються у відкриту базу lrclib.net; вхід у Spotify не потрібен.", "The title and artist of the playing song are sent to the open lrclib.net database; no Spotify sign-in is needed."),
         ["Больше цвета"] = ("Більше кольору", "More colour"),
         ["Цветные акценты в центральном поле: значки, цифры, графики, волна музыки. Хорошо смотрится на чёрном."] = ("Кольорові акценти в центральному полі: значки, цифри, графіки, хвиля музики. Гарно виглядає на чорному.", "Colour accents in the centre field: icons, numbers, graphs, the music wave. Looks good on black."),
+        ["Дата"] = ("Дата", "Date"),
+        ["Свёрнутое поле показывает"] = ("Згорнуте поле показує", "The collapsed field shows"),
         ["Открепить"] = ("Відкріпити", "Unpin"),
         ["Открепить от дока"] = ("Відкріпити від дока", "Unpin from dock"),
         ["Закрепить в доке"] = ("Закріпити в доку", "Pin to dock"),

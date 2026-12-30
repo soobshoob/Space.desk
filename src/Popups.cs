@@ -507,7 +507,7 @@ internal sealed class SettingsPopup : GlassPopup
             panel.Children.Add(Group(Row(L.T("Город для погоды"), city)));
             panel.Children.Add(Group(
                 Row(L.T("Часы"), Ui.Seg(new[] { (L.T("Справа"), "right"), (L.T("В центре"), "center") }, s.ClockPlace, dark, v => Change(() => s.ClockPlace = v))),
-                Row(L.T("В покое показывать"), Ui.Seg(new[] { (L.T("Система"), 0), (L.T("Сеть"), 1), (L.T("Погода"), 3) }, s.IslandMode is 1 or 3 ? s.IslandMode : 0, dark, v => { App.TopBar?.SetIslandMode(v); Build(); })),
+                Wide(L.T("Свёрнутое поле показывает"), Ui.Seg(new[] { (L.T("Система"), 0), (L.T("Сеть"), 1), (L.T("Погода"), 3), (L.T("Дата"), 4) }, s.IslandMode is 1 or 3 or 4 ? s.IslandMode : 0, dark, v => { App.TopBar?.SetIslandMode(v); Build(); })),
                 Row(L.T("Больше цвета"), Switch(s.Colorful, v => Change(() => s.Colorful = v)), L.T("Цветные акценты в центральном поле: значки, цифры, графики, волна музыки. Хорошо смотрится на чёрном.")),
                 Row(L.T("Текст песен"), Switch(s.Lyrics, v => Change(() => s.Lyrics = v)), L.T("Название и исполнитель играющей песни уходят в открытую базу lrclib.net; вход в Spotify не нужен.")),
                 Row(L.T("Центральное поле"), Ui.Seg(new[] { (L.T("Капля"), "notch"), (L.T("Пилюля"), "pill") }, s.IslandLook == "pill" ? "pill" : "notch", dark, v => Change(() => s.IslandLook = v)), L.T("Капля — чёрная, от верхнего края экрана; пилюля — в цвет полосы.")),

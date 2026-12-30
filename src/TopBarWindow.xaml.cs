@@ -408,7 +408,7 @@ public sealed partial class TopBarWindow : Window
     {
         Settings s = App.Settings;
         _pillBrush ??= Island.Background;
-        if (s.IslandMode is not (0 or 1 or 3)) s.IslandMode = 0; // в покое поле показывает систему, сеть или погоду
+        if (s.IslandMode is not (0 or 1 or 3 or 4)) s.IslandMode = 0; // в покое поле показывает систему, сеть, погоду или дату
         Island.Padding = new Thickness(6, 0, 6, 0);
         if (NotchLook)
         {
@@ -437,6 +437,21 @@ public sealed partial class TopBarWindow : Window
         var later = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         later.Tick += (_, _) => { later.Stop(); Shelf.Catch(_hwnd, ShelfHit); };
         later.Start();
+        Island.LayoutUpdated += (_, _) => EarsAtIsland();
+        // Наведение проверяем и сами, по положению курсора: событие XAML «курсор вошёл» приходит не всегда
+        // (например, когда поле только что свернулось под неподвижным курсором).
+        var hover = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+        int dwell = 0;
+        hover.Tick += (_, _) =>
+        {
+            if (_notchKind != 0 || _hiddenForFullscreen || _rect.Width == 0 || (GetAsyncKeyState(0x01) & 0x8000) != 0) { dwell = 0; return; }
+            GetCursorPos(out POINT p);
+            RECT island = Anchor(Island);
+            bool over = p.X >= island.Left && p.X <= island.Right && p.Y >= _rect.Top && p.Y < _rect.Bottom && GetAncestor(WindowFromPoint(p), 2) == _hwnd;
+            dwell = over ? dwell + 1 : 0;
+            if (dwell == 2) OpenNotch(false);
+        };
+        hover.Start();
         _notch.Resized += () => { if (_notchKind == 1) { _notchW = NotchView.Width; _notchH = _notch.Height; ShapeNotch(1); } };
         ClipHistory.Copied += item => ShowLine(item.Kind == ClipKind.Files ? "\uE8E5" : item.Kind == ClipKind.Image ? "\uEB9F" : "\uE8C8", L.T("Скопировано"), item.Title, 1.8);
         Media.Changed += () => Lyrics.Follow();
@@ -482,13 +497,14 @@ public sealed partial class TopBarWindow : Window
     /// </summary>
     private void RenderIsland(bool force)
     {
-        int mode = App.Settings.IslandMode is 1 or 3 ? App.Settings.IslandMode : 0;
+        int mode = App.Settings.IslandMode is 1 or 3 or 4 ? App.Settings.IslandMode : 0;
         if (mode == 1) SystemInfo.UpdateNetwork();
         bool playing = Media.Playing && Media.Title.Length > 0;
         string body = playing ? Media.Title : mode switch
         {
             1 => $"↓ {SystemInfo.Rate(SystemInfo.DownRate)}    ↑ {SystemInfo.Rate(SystemInfo.UpRate)}",
             3 => Weather.Short,
+            4 => DateTime.Now.ToString("dddd, d MMMM", L.Culture),
             _ => SystemText(),
         };
         string signature = mode + "/" + _dark + "/" + App.Settings.IslandLook + "/" + App.Settings.Colorful + "/" + App.Settings.Compact + "/" + body + "/" + playing;
@@ -546,7 +562,7 @@ public sealed partial class TopBarWindow : Window
     /// <summary>Что показывать в покое: 0 — система, 1 — сеть, 3 — погода.</summary>
     internal void SetIslandMode(int mode)
     {
-        App.Settings.IslandMode = mode is 1 or 3 ? mode : 0;
+        App.Settings.IslandMode = mode is 1 or 3 or 4 ? mode : 0;
         if (mode == 3) _ = Weather.UpdateAsync();
         App.Settings.Save();
         RenderIsland(force: true);
@@ -566,7 +582,7 @@ public sealed partial class TopBarWindow : Window
     }
 
     private readonly NotchView _notch = new();
-    private DispatcherTimer? _notchTimer, _growTimer;
+    private DispatcherTimer? _notchTimer;
     private int _notchKind; // 0 — свёрнуто, 1 — панель, 2 — событие
     internal bool NotchOpen => _notchKind == 1;
     private RECT _notchRect, _notchIsland;
@@ -599,10 +615,9 @@ public sealed partial class TopBarWindow : Window
         NotchHost.Visibility = Visibility.Visible;
         Island.Opacity = 0; // свёрнутая строка уходит целиком
         _notchKind = kind;
-        _grow = 0.12;
+        _grow = 0.02;
         ShapeNotch(_grow);
-        _growTimer ??= NewGrowTimer();
-        _growTimer.Start();
+        StartGrow();
         if (_notchTimer == null)
         {
             _notchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
@@ -612,18 +627,42 @@ public sealed partial class TopBarWindow : Window
         _notchTimer.Start();
     }
 
-    private DispatcherTimer NewGrowTimer()
+    private readonly System.Diagnostics.Stopwatch _growClock = new();
+    private double _growFrom;
+    private bool _growing;
+
+    /// <summary>Рост и сворачивание идут по кадрам экрана, а не по таймеру: так движение ровное на любом мониторе.</summary>
+    private void StartGrow()
     {
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
-        timer.Tick += (_, _) =>
+        _growFrom = _grow;
+        _growClock.Restart();
+        if (_growing) return;
+        _growing = true;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += GrowFrame;
+    }
+
+    private void StopGrow()
+    {
+        if (!_growing) return;
+        _growing = false;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= GrowFrame;
+    }
+
+    private void GrowFrame(object? sender, object e)
+    {
+        double t = _growClock.Elapsed.TotalMilliseconds / (_closing ? 190 : 320);
+        if (_closing)
         {
-            _grow += _closing ? -0.14 : 0.09;
-            if (_closing && _grow <= 0.1) { timer.Stop(); FinishClose(); return; }
-            if (_grow >= 1) { _grow = 1; timer.Stop(); }
-            double eased = 1 - Math.Pow(1 - _grow, 3);
-            ShapeNotch(eased);
-        };
-        return timer;
+            _grow = _growFrom * (1 - Math.Min(1, t));
+            if (t >= 1) { StopGrow(); FinishClose(); return; }
+            ShapeNotch(_grow * _grow * (3 - 2 * _grow));
+            return;
+        }
+        _grow = _growFrom + (1 - _growFrom) * Math.Min(1, t);
+        if (t >= 1) StopGrow();
+        // Быстро в начале, мягко в конце, с едва заметным перелётом, как у капли.
+        double p = _grow - 1, eased = 1 + 2.2 * p * p * p + 1.2 * p * p;
+        ShapeNotch(Math.Max(0.02, eased));
     }
 
     /// <summary>Размер и форма раскрытого поля. grow от 0 до 1: поле растёт из своей свёрнутой ширины.</summary>
@@ -642,7 +681,8 @@ public sealed partial class TopBarWindow : Window
         int startW = Math.Min(fullW, Math.Max(_notchIsland.Width, (int)(60 * scale))), startH = notch ? _rect.Height : 0;
         int w = (int)(startW + (fullW - startW) * grow), h = (int)(startH + (fullH - startH) * grow);
         int left = x + (fullW - w) / 2;
-        SetWindowPos(_hwnd, IntPtr.Zero, _rect.Left, _rect.Top, _rect.Width, Math.Max(_rect.Height, top + fullH), SWP_NOZORDER | SWP_NOACTIVATE);
+        PlaceEars(left / scale, (left + w) / scale, notch);
+        SetWindowPos(_hwnd, IntPtr.Zero, _rect.Left, _rect.Top, _rect.Width, Math.Max(_rect.Height, top + fullH) + (int)(40 * scale), SWP_NOZORDER | SWP_NOACTIVATE); // запас на лёгкий перелёт при росте
         int d = (int)(2 * Math.Min(24, 10 + 14 * grow) * scale);
         IntPtr region = CreateRectRgn(0, 0, _rect.Width, _rect.Height);
         IntPtr part = CreateRoundRectRgn(left, top - d, left + w + 1, top + h + 1, d, d);
@@ -690,10 +730,37 @@ public sealed partial class TopBarWindow : Window
     private void CloseNotch(bool smooth = false)
     {
         if (_notchKind == 0) return;
-        if (smooth && !_closing) { _closing = true; _growTimer ??= NewGrowTimer(); _growTimer.Start(); return; }
+        if (smooth && !_closing) { _closing = true; StartGrow(); return; }
         if (smooth) return;
-        _growTimer?.Stop();
+        StopGrow();
         FinishClose();
+    }
+
+    private double _earLeft = -1, _earRight = -1;
+
+    /// <summary>
+    /// «Ушки»: там, где чёрное поле примыкает к верхнему краю экрана, оно расходится наружу плавным скруглением,
+    /// как капля, которая отстаёт от стенки. Только у вида «капля».
+    /// </summary>
+    private void PlaceEars(double left, double right, bool show)
+    {
+        Visibility state = show ? Visibility.Visible : Visibility.Collapsed;
+        if (EarLeft.Visibility != state) EarLeft.Visibility = EarRight.Visibility = state;
+        if (!show || (Math.Abs(left - _earLeft) < 0.3 && Math.Abs(right - _earRight) < 0.3)) return;
+        _earLeft = left; _earRight = right;
+        EarLeft.Margin = new Thickness(left - 9, 0, 0, 0);
+        EarRight.Margin = new Thickness(right, 0, 0, 0);
+    }
+
+    private void EarsAtIsland()
+    {
+        if (_notchKind != 0) return;
+        try
+        {
+            Point p = Island.TransformToVisual(Outer).TransformPoint(new Point(0, 0));
+            PlaceEars(p.X, p.X + Island.ActualWidth, NotchLook && !_hiddenForFullscreen && Island.ActualWidth > 0);
+        }
+        catch { }
     }
 
     private void FinishClose()
@@ -710,6 +777,8 @@ public sealed partial class TopBarWindow : Window
         SetWindowRgn(_hwnd, IntPtr.Zero, true);
         SetWindowPos(_hwnd, IntPtr.Zero, _rect.Left, _rect.Top, _rect.Width, _rect.Height, SWP_NOZORDER | SWP_NOACTIVATE);
         RenderIsland(force: true);
+        _earLeft = -1;
+        EarsAtIsland();
     }
 
     // ---------- события в поле ----------
@@ -721,7 +790,7 @@ public sealed partial class TopBarWindow : Window
     private bool ShowEvent(FrameworkElement content, double width, double seconds, Action? click)
     {
         if (_hiddenForFullscreen || _rect.Width == 0 || _notchKind == 1) return false;
-        if (_notchKind == 2) { _growTimer?.Stop(); FinishClose(); }
+        if (_notchKind == 2) { StopGrow(); FinishClose(); }
         bool notch = NotchLook;
         Ui.Dark = notch || _dark;
         double pad = 16; // один и тот же отступ со всех сторон у любого события
