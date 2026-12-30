@@ -159,8 +159,8 @@ internal static class Toasts
 
     public static void Show(ToastData toast)
     {
-        // «Ножницы» присылают уведомление о снимке без звука: по желанию добавляем звук уведомления из выбранного набора.
-        if (App.Settings.ShotSound && toast.Aumid.Contains("ScreenSketch", StringComparison.OrdinalIgnoreCase)) Sounds.Play("notify");
+        // «Ножницы» присылают уведомление о снимке без звука: звук играет оболочка (настраивается в «Звуках», как остальные).
+        if (toast.Aumid.Contains("ScreenSketch", StringComparison.OrdinalIgnoreCase)) Sounds.Play("shot");
         try
         {
             foreach (ToastCard extra in Cards.Where(c => !c.Leaving).Skip(MaxCards - 1).ToList()) extra.Leave(1, 0);

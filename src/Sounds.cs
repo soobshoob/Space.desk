@@ -39,6 +39,8 @@ internal static class Sounds
         ("disconnect", "Устройство отключено", "\uE8CD", new[] { @".Default\DeviceDisconnect" }, new[] { "disconnect", "remove", "unplug", "purr" }),
         ("battery", "Батарея садится", "\uE850", new[] { @".Default\LowBatteryAlarm", @".Default\CriticalBatteryAlarm" }, new[] { "battery", "submarine" }),
         ("trash", "Корзина очищена", "\uE74D", new[] { @"Explorer\EmptyRecycleBin" }, new[] { "trash", "recycle", "empty", "frog" }),
+        // В Windows у снимка экрана звука нет: его играет сама оболочка, когда приходит уведомление «Ножниц». Без своего файла — звук уведомления.
+        ("shot", "Снимок экрана", "\uE722", Array.Empty<string>(), new[] { "screenshot", "shot", "shutter", "camera", "capture" }),
     };
 
     /// <summary>Десять готовых наборов.</summary>
@@ -85,6 +87,7 @@ internal static class Sounds
         try
         {
             string? file = PathOf(id);
+            if (file == null && Events.First(e => e.id == id).keys.Length == 0) { Play("notify"); return; } // своего события в Windows нет
             if (file == null)
             {
                 using RegistryKey? key = Registry.CurrentUser.OpenSubKey(Root + Events.First(e => e.id == id).keys[0] + @"\.Current");
