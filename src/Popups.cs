@@ -283,7 +283,7 @@ internal sealed class SettingsPopup : GlassPopup
         ["Показывать заставку"] = "\uE7F4", ["Папка с фотографиями"] = "\uE8B7", ["Включать через"] = "\uE916", ["Движение"] = "\uE7C2", ["Одна фотография"] = "\uE8B9",
         ["Переход"] = "\uE8AB", ["Блокировать компьютер после заставки"] = "\uE72E", ["Проверка"] = "\uE768", ["Файловый менеджер"] = "\uE8B7",
         ["Клавиша Win открывает «Пуск» оболочки"] = "\uE765", ["Поиск на мониторе с курсором"] = "\uE7F4", ["Английская раскладка в поиске"] = "\uE8C1", ["Предпросмотр файлов в поиске"] = "\uE8FF",
-        ["Уведомления в стиле оболочки"] = "\uEA8F", ["Уведомления в Windows"] = "\uE7E7", ["В Windows они выключены"] = "\uE7E7", ["Свой переключатель окон Alt+Tab"] = "\uE7C4",
+        ["Уведомления в стиле оболочки"] = "\uEA8F", ["Где показывать уведомления"] = "\uE8A0", ["Уведомления в Windows"] = "\uE7E7", ["В Windows они выключены"] = "\uE7E7", ["Свой переключатель окон Alt+Tab"] = "\uE7C4",
         ["Прятать системный индикатор громкости"] = "\uE767", ["Свой список значков трея"] = "\uE70D", ["Скрывать панель задач Windows"] = "\uE75B", ["Запускать вместе с Windows"] = "\uE7E8", ["Сообщать об обновлениях"] = "\uE895",
     };
 
@@ -719,6 +719,8 @@ internal sealed class SettingsPopup : GlassPopup
             rows.Add(Row(L.T("Английская раскладка в поиске"), Switch(s.SpotlightEnglish, v => Change(() => s.SpotlightEnglish = v)), L.T("Когда поиск закрывается, возвращается прежний язык")));
             rows.Add(Row(L.T("Предпросмотр файлов в поиске"), Switch(s.SpotlightPreview, v => Change(() => s.SpotlightPreview = v))));
             rows.Add(Row(L.T("Уведомления в стиле оболочки"), Switch(!ToastMode.Off, v => Change(() => ToastMode.Set(v ? "on" : "off")))));
+            rows.Add(Row(L.T("Где показывать уведомления"), Ui.Seg(new[] { (L.T("В поле"), "field"), (L.T("Справа"), "cards") }, s.ToastsInField ? "field" : "cards", dark, v => Change(() => s.ToastPlace = v)),
+                L.T("В поле — центр полосы раскрывается под уведомление. Справа — карточки выезжают из правого края. От вида поля это не зависит.")));
             var toastLinks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             toastLinks.Children.Add(Ui.Flat(Ui.Text(L.T("Пример"), 13), Toasts.Example, 12, 10, 5));
             toastLinks.Children.Add(Ui.Flat(Ui.Text(L.T("Открыть настройку"), 13), () => { HidePopup(); Toasts.OpenSettings(); }, 12, 10, 5));
