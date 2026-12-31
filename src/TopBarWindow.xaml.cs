@@ -488,6 +488,7 @@ public sealed partial class TopBarWindow : Window
     /// <summary>Win + V: история буфера в поле, выбор цифрами.</summary>
     internal void OpenClipKeys()
     {
+        if (App.Settings.ClipPlace == "cursor") { ClipPopup.One.Toggle(); return; } // окно у курсора, как в Windows
         if (_notchKind == 1 && _notch.Page == NotchView.Clip && Hotkey.ClipKeys) { CloseNotch(true); return; } // второе нажатие закрывает
         OpenPage(NotchView.Clip);
         _notchHold = DateTime.Now.AddSeconds(8);
@@ -496,6 +497,7 @@ public sealed partial class TopBarWindow : Window
 
     internal void PickClip(int index)
     {
+        if (ClipPopup.One.IsOpen) { ClipPopup.One.Pick(index); return; }
         if (_notchKind != 1) { Hotkey.ClipKeys = false; return; }
         CloseNotch();
         if (index >= 0 && index < ClipHistory.Items.Count) ClipHistory.Use(ClipHistory.Items[index]);

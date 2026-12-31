@@ -547,7 +547,7 @@ internal static class BarCommands
                 foreach (IntPtr layout in LanguagePopup.Layouts()) rows.Add(Row("\uE765", LanguagePopup.NameOf(layout, true), L.T("Язык ввода"), () => LanguagePopup.Switch(layout)));
                 break;
             case "tray": rows.Add(Row("\uE70D", L.T("Скрытые значки"), L.T("Команда"), () => App.TopBar?.DebugOpen("tray"))); break;
-            case "clipboard": rows.Add(Row("\uE8C8", L.T("История буфера обмена"), L.T("Команда"), () => Island(4))); break;
+            case "clipboard": rows.Add(Row("\uE8C8", L.T("История буфера обмена"), L.T("Команда"), () => App.TopBar?.OpenClipKeys())); break;
             case "shelf": rows.Add(Row("\uE7B8", L.T("Полка для файлов"), L.T("Команда"), () => Island(5))); break;
             case "update": rows.Add(Row("\uE895", L.T("Проверить обновления"), "Space.desk " + App.VersionText, () => _ = Updater.CheckAsync(true))); break;
             case "shell": rows.Add(Row("\uE713", L.T("Параметры Space.desk"), L.T("Команда"), () => App.TopBar?.DebugOpen("settings"))); break;

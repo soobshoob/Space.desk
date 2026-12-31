@@ -380,7 +380,13 @@ internal static class Autostart
         }
     }
 
-    public static bool Enabled
+    // Программы из обычного автозапуска Windows запускает не сразу после входа, а с задержкой и по очереди — оболочка появлялась
+    // на полминуты позже рабочего стола. Задание планировщика «при входе в систему» запускается сразу, поэтому автозапуск
+    // держим там; запись в реестре остаётся запасным способом, если задание создать не удалось.
+
+    private const string TaskName = "Space.desk";
+
+    private static bool RunValue
     {
         get
         {
@@ -396,6 +402,89 @@ internal static class Autostart
                 else key.DeleteValue(ValueName, false);
             }
             catch (Exception ex) { Log.Write("Автозапуск: " + ex.Message); }
+        }
+    }
+
+    private static int Schtasks(string arguments)
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe", arguments)
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
+        if (process == null) return -1;
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit(15000);
+        return process.ExitCode;
+    }
+
+    private static bool CreateTask()
+    {
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Space.desk-task.xml");
+        try
+        {
+            string user = System.Security.SecurityElement.Escape(System.Security.Principal.WindowsIdentity.GetCurrent().Name)!;
+            string exe = System.Security.SecurityElement.Escape(Environment.ProcessPath ?? "")!;
+            string xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n" +
+                "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n" +
+                "<RegistrationInfo><Description>Space.desk: start right after sign-in</Description></RegistrationInfo>\n" +
+                $"<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>\n" +
+                $"<Principals><Principal id=\"Author\"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\n" +
+                "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" +
+                "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>false</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable>" +
+                "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority><Enabled>true</Enabled></Settings>\n" +
+                $"<Actions Context=\"Author\"><Exec><Command>{exe}</Command><Arguments>--guard</Arguments></Exec></Actions>\n</Task>";
+            System.IO.File.WriteAllText(file, xml, System.Text.Encoding.Unicode);
+            int code = Schtasks($"/Create /TN \"{TaskName}\" /XML \"{file}\" /F");
+            Log.Write("Автозапуск: задание при входе в систему " + (code == 0 ? "создано" : "создать не удалось, код " + code));
+            return code == 0;
+        }
+        catch (Exception ex) { Log.Write("Автозапуск, задание: " + ex.Message); return false; }
+        finally { try { System.IO.File.Delete(file); } catch { } }
+    }
+
+    /// <summary>Автозапуск из реестра переносится в задание планировщика: оно срабатывает сразу после входа, без задержки.</summary>
+    public static void Upgrade()
+    {
+        try
+        {
+            if (RunValue && App.Settings.AutostartTask) { RunValue = false; return; } // установщик снова добавил запись, а задание уже есть
+            if (!RunValue || App.Settings.AutostartTask || !RawValue.Contains(Environment.ProcessPath ?? "?", StringComparison.OrdinalIgnoreCase)) return;
+            if (System.IO.File.Exists(System.IO.Path.Combine(System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..")), "dev.cmd"))) return; // пробная сборка
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                if (!CreateTask()) return;
+                App.Settings.AutostartTask = true;
+                App.Settings.Save();
+                RunValue = false; // иначе Windows запустит оболочку второй раз, уже с задержкой
+            });
+        }
+        catch (Exception ex) { Log.Write("Автозапуск, перенос в задание: " + ex.Message); }
+    }
+
+    public static bool Enabled
+    {
+        get => RunValue || App.Settings.AutostartTask;
+        set
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    if (value)
+                    {
+                        bool task = CreateTask();
+                        App.Settings.AutostartTask = task;
+                        RunValue = !task; // задание создать не дали — остаётся обычный автозапуск
+                    }
+                    else
+                    {
+                        if (App.Settings.AutostartTask) Schtasks($"/Delete /TN \"{TaskName}\" /F");
+                        App.Settings.AutostartTask = false;
+                        RunValue = false;
+                    }
+                    App.Settings.Save();
+                }
+                catch (Exception ex) { Log.Write("Автозапуск: " + ex.Message); }
+            });
         }
     }
 }

@@ -119,6 +119,7 @@ public partial class App : Application
 
         L.Apply();
         Autostart.Migrate();
+        Autostart.Upgrade();
         TopBar = new TopBarWindow();
         Dock = new DockWindow();
         ApplySettings();

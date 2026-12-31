@@ -263,7 +263,10 @@ internal sealed class ClipPage
     private readonly bool _dark;
     public FrameworkElement Root => _root;
 
-    public ClipPage(bool dark) { _dark = dark; Update(); }
+    private readonly Action? _picked;
+
+    /// <summary>picked вызывается, когда человек выбрал запись (окну у курсора пора закрыться).</summary>
+    public ClipPage(bool dark, Action? picked = null) { _dark = dark; _picked = picked; Update(); }
 
     public void Update()
     {
@@ -319,7 +322,7 @@ internal sealed class ClipPage
             var line = new Grid();
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Button use = Ui.Flat(row, () => ClipHistory.Use(item), 10, 8, 4);
+            Button use = Ui.Flat(row, () => { _picked?.Invoke(); ClipHistory.Use(item); }, 10, 8, 4);
             use.HorizontalAlignment = HorizontalAlignment.Stretch;
             use.HorizontalContentAlignment = HorizontalAlignment.Left;
             line.Children.Add(use);
@@ -348,6 +351,72 @@ internal sealed class ClipPage
             image.Source = bitmap;
         }
         catch { }
+    }
+}
+
+/// <summary>
+/// История буфера отдельным окном у курсора, как Win + V в Windows, но в виде оболочки. Окно не забирает ввод:
+/// программа, в которую вставляют, остаётся активной; цифры, Enter и Esc окну передаёт перехват клавиш.
+/// </summary>
+internal sealed class ClipPopup : GlassPopup
+{
+    private static ClipPopup? _one;
+    public static ClipPopup One => _one ??= new ClipPopup();
+    private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    private RECT _rect;
+    private ClipPage? _page;
+
+    private ClipPopup()
+    {
+        Radius = 22;
+        Sticky = true;
+        long ex = GetWindowLongPtr(Hwnd, GWL_EXSTYLE).ToInt64();
+        SetWindowLongPtr(Hwnd, GWL_EXSTYLE, new IntPtr(ex | 0x08000000 /* WS_EX_NOACTIVATE */));
+        // Щелчок мимо окна закрывает его.
+        _watch.Tick += (_, _) =>
+        {
+            if (!IsOpen) { _watch.Stop(); Hotkey.ClipKeys = false; return; }
+            if ((GetAsyncKeyState(0x01) & 0x8000) == 0 && (GetAsyncKeyState(0x02) & 0x8000) == 0) return;
+            GetCursorPos(out POINT p);
+            if (p.X < _rect.Left || p.X > _rect.Right || p.Y < _rect.Top || p.Y > _rect.Bottom) Close();
+        };
+        ClipHistory.Changed += () => { if (IsOpen) _page?.Update(); };
+    }
+
+    public void Close()
+    {
+        Hotkey.ClipKeys = false;
+        _watch.Stop();
+        if (IsOpen) HidePopup();
+    }
+
+    public void Toggle()
+    {
+        if (IsOpen) { Close(); return; }
+        GetCursorPos(out POINT p);
+        SetWindowPos(Hwnd, IntPtr.Zero, p.X, p.Y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); // масштаб — от монитора с курсором
+        double scale = Scale;
+        bool dark = App.TopBar?.IsDark ?? true;
+        Ui.Dark = dark;
+        _page = new ClipPage(dark, Close);
+        var frame = new Border { Padding = new Thickness(18, 12, 14, 14), Child = _page.Root, Background = Ui.Clear };
+        int w = (int)(446 * scale), h = (int)(300 * scale), gap = (int)(14 * scale);
+        RECT work = InfoOf(MonitorFromPoint(p, 2)).rcWork;
+        int left = Math.Clamp(p.X + gap, work.Left + gap, Math.Max(work.Left + gap, work.Right - w - gap));
+        int top = p.Y + gap + h <= work.Bottom ? p.Y + gap : Math.Max(work.Top + gap, p.Y - gap - h); // не помещается ниже курсора — выше
+        _rect = new RECT { Left = left, Top = top, Right = left + w, Bottom = top + h };
+        HoldUntil = DateTime.MaxValue; // закрывается выбором, Esc или щелчком мимо, а не уходом курсора
+        PresentPassive(frame, _rect, dark);
+        PanelWindow.KeepOnTop(Hwnd, "буфер");
+        Hotkey.ClipKeys = true;
+        _watch.Start();
+    }
+
+    /// <summary>Клавиша из перехвата: номер записи, 0 — первая, -1 — закрыть.</summary>
+    public void Pick(int index)
+    {
+        Close();
+        if (index >= 0 && index < ClipHistory.Items.Count) ClipHistory.Use(ClipHistory.Items[index]);
     }
 }
 
