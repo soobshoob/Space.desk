@@ -484,6 +484,22 @@ public sealed partial class TopBarWindow : Window
     }
 
     internal void OpenShelf() => OpenPage(NotchView.ShelfTab);
+
+    /// <summary>Win + V: история буфера в поле, выбор цифрами.</summary>
+    internal void OpenClipKeys()
+    {
+        if (_notchKind == 1 && _notch.Page == NotchView.Clip && Hotkey.ClipKeys) { CloseNotch(true); return; } // второе нажатие закрывает
+        OpenPage(NotchView.Clip);
+        _notchHold = DateTime.Now.AddSeconds(8);
+        Hotkey.ClipKeys = _notchKind == 1;
+    }
+
+    internal void PickClip(int index)
+    {
+        if (_notchKind != 1) { Hotkey.ClipKeys = false; return; }
+        CloseNotch();
+        if (index >= 0 && index < ClipHistory.Items.Count) ClipHistory.Use(ClipHistory.Items[index]);
+    }
     internal bool MusicShown => _notchKind == 1 && _notch.Page == NotchView.Tunes;
     internal void HoldNotch(double seconds) => _notchHold = DateTime.Now.AddSeconds(seconds);
     internal void CloseNotchNow() => CloseNotch();
@@ -782,6 +798,7 @@ public sealed partial class TopBarWindow : Window
     private void FinishClose()
     {
         _notchKind = 0;
+        Hotkey.ClipKeys = false;
         _closing = false;
         _eventClick = null;
         Hotkey.HoldSpace(false);
@@ -897,6 +914,7 @@ public sealed partial class TopBarWindow : Window
                 break;
             case "mode": SetIslandMode(App.Settings.IslandMode == 0 ? 1 : App.Settings.IslandMode == 1 ? 3 : 0); break;
             case "event": Toasts.Show(new ToastData(0, "", "Telegram", "Папа", "Привет! Это проверка длинного уведомления: поле должно вырасти под весь этот текст и показать его целиком, с ровными отступами со всех сторон.", DateTime.Now)); break;
+            case "clip": OpenClipKeys(); break;
             case "line": ShowLine("\uE702", "WH-1000XM5", L.T("подключено"), 4); break;
             case "quick": App.QuickPopup.Toggle(Anchor(QuickButton), _dark); break;
             case "clock": Clock_Click(this, new RoutedEventArgs()); break;

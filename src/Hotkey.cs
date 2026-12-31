@@ -38,6 +38,8 @@ internal static class Hotkey
 
     private static uint _mods = MOD_ALT, _vk = VK_SPACE;
     private static volatile Action<string?>? _capture;
+    /// <summary>Открыта история буфера по Win + V: цифры, Enter и Esc идут ей.</summary>
+    public static volatile bool ClipKeys;
     private static uint _captureUp;
 
     private static readonly (uint vk, string name)[] KeyNames =
@@ -321,6 +323,15 @@ internal static class Hotkey
                 _lastKey = now;
             }
 
+            // Буфер открыт клавишами: цифра вставляет запись с этим номером, Enter — первую, Esc закрывает.
+            if (ClipKeys && !injected && down && !_winDown && ModsNow(info) == 0 && (info.vkCode == 0x1B || info.vkCode == 0x0D || (info.vkCode >= 0x31 && info.vkCode <= 0x39)))
+            {
+                int pick = info.vkCode == 0x1B ? -1 : info.vkCode == 0x0D ? 0 : (int)info.vkCode - 0x31;
+                _captureUp = info.vkCode;
+                _queue?.TryEnqueue(() => App.TopBar?.PickClip(pick));
+                return new IntPtr(1);
+            }
+
             // Человек назначает своё сочетание: первое нажатие с модификатором (или F-клавиша) забираем и отдаём настройкам.
             if (!injected && up && _captureUp != 0 && info.vkCode == _captureUp) { _captureUp = 0; return new IntPtr(1); }
             if (!injected && down && _capture is { } capture && !IsModifier(info.vkCode))
@@ -406,6 +417,14 @@ internal static class Hotkey
                 {
                     _winDown = false;
                     if (_winAlone) { System.Threading.Tasks.Task.Run(() => Log.Write("Клавиши: Win пойман перехватом" + (remote ? "; удалённый стол (" + RemoteDesk.Name + ") её не забрал" : ""))); Raise(WinPressed, "Клавиша Win"); return new IntPtr(1); }
+                }
+                else if (!win && down && _winDown && _winAlone && info.vkCode == 0x56 && App.Settings.WinVClip && !remote)
+                {
+                    // Win + V: история буфера обмена самой оболочки, в центральном поле.
+                    _winAlone = false;
+                    _captureUp = 0x56;
+                    _queue?.TryEnqueue(() => App.TopBar?.OpenClipKeys());
+                    return new IntPtr(1);
                 }
                 else if (!win && down && _winDown && _winAlone)
                 {

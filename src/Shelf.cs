@@ -274,7 +274,7 @@ internal sealed class ClipPage
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var head = new Grid { Height = 28, Margin = new Thickness(0, 0, 0, 4) };
-        TextBlock hint = Ui.Text(ClipHistory.Items.Count == 0 ? L.T("Скопируйте что-нибудь — оно появится здесь") : L.T("Нажмите — вставится в активное окно"), 11.5, false, 0.55);
+        TextBlock hint = Ui.Text(ClipHistory.Items.Count == 0 ? L.T("Скопируйте что-нибудь — оно появится здесь") : L.T("Нажмите или наберите номер — вставится в активное окно"), 11.5, false, 0.55);
         head.Children.Add(hint);
         if (ClipHistory.Items.Count > 0)
         {
@@ -285,8 +285,10 @@ internal sealed class ClipPage
         _root.Children.Add(head);
 
         var list = new StackPanel { Spacing = 2 };
+        int number = 0;
         foreach (ClipItem item in ClipHistory.Items.ToList())
         {
+            number++;
             var row = new Grid { ColumnSpacing = 10, MinHeight = 40, Width = 366 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -310,7 +312,7 @@ internal sealed class ClipPage
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             Grid.SetColumn(title, 1);
             row.Children.Add(title);
-            TextBlock time = Ui.Text(item.Time.ToString("HH:mm"), 11, false, 0.45);
+            TextBlock time = Ui.Text((number <= 9 ? number + "  ·  " : "") + item.Time.ToString("HH:mm"), 11, false, 0.45); // номер — клавиша для вставки
             Grid.SetColumn(time, 2);
             row.Children.Add(time);
 
