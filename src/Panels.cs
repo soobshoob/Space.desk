@@ -128,7 +128,65 @@ public sealed class GlassBackdrop : SystemBackdrop
     /// <summary>Всегда дымчатое стекло: содержимое должно читаться на любом фоне.</summary>
     public bool Smoked { get; set; }
 
-    public GlassBackdrop() { Instances.Add(new WeakReference<GlassBackdrop>(this)); }
+    private ICompositionSupportsSystemBackdrop? _target;
+    private static Microsoft.UI.Dispatching.DispatcherQueue? _ui;
+    private static Windows.UI.ViewManagement.UISettings? _effects;
+
+    public GlassBackdrop()
+    {
+        Instances.Add(new WeakReference<GlassBackdrop>(this));
+        Watch();
+    }
+
+    /// <summary>
+    /// В режиме энергосбережения Windows заменяет стекло сплошным цветом, а когда режим кончается, само оно не возвращается:
+    /// панели так и остаются чёрными. Поэтому при смене питания и при включении «эффектов прозрачности» стекло создаётся заново.
+    /// </summary>
+    private static void Watch()
+    {
+        if (_ui != null) return;
+        _ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        if (_ui == null) return;
+        void Again(string why)
+        {
+            foreach (int delay in new[] { 800, 4000 })
+            {
+                var timer = _ui.CreateTimer();
+                timer.Interval = TimeSpan.FromMilliseconds(delay);
+                timer.IsRepeating = false;
+                timer.Tick += (_, _) => { foreach (var weak in Instances) if (weak.TryGetTarget(out GlassBackdrop? glass)) glass.Rebuild(); };
+                timer.Start();
+            }
+            Log.Write("Стекло: создаётся заново, " + why);
+        }
+        try
+        {
+            Microsoft.Windows.System.Power.PowerManager.EnergySaverStatusChanged += (_, _) => _ui.TryEnqueue(() => Again("сменился режим энергосбережения"));
+            Microsoft.Windows.System.Power.PowerManager.PowerSourceKindChanged += (_, _) => _ui.TryEnqueue(() => Again("сменился источник питания"));
+        }
+        catch (Exception ex) { Log.Write("Стекло, питание: " + ex.Message); }
+        try
+        {
+            _effects = new Windows.UI.ViewManagement.UISettings();
+            _effects.AdvancedEffectsEnabledChanged += (_, _) => _ui.TryEnqueue(() => Again("в Windows переключили эффекты прозрачности"));
+        }
+        catch (Exception ex) { Log.Write("Стекло, эффекты: " + ex.Message); }
+    }
+
+    private void Rebuild()
+    {
+        if (_target == null) return;
+        try
+        {
+            if (_controller != null) { _controller.RemoveSystemBackdropTarget(_target); _controller.Dispose(); }
+            _controller = new DesktopAcrylicController();
+            _config = new SystemBackdropConfiguration { IsInputActive = true };
+            Apply();
+            _controller.AddSystemBackdropTarget(_target);
+            _controller.SetSystemBackdropConfiguration(_config);
+        }
+        catch (Exception ex) { Log.Write("Стекло: " + ex.Message); }
+    }
 
     /// <summary>Перечитывает прозрачность из настроек во всех панелях.</summary>
     public static void RefreshAll()
@@ -177,6 +235,7 @@ public sealed class GlassBackdrop : SystemBackdrop
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop connectedTarget, XamlRoot xamlRoot)
     {
         base.OnTargetConnected(connectedTarget, xamlRoot);
+        _target = connectedTarget;
         _controller = new DesktopAcrylicController();
         _config = new SystemBackdropConfiguration { IsInputActive = true };
         Apply();
@@ -190,6 +249,7 @@ public sealed class GlassBackdrop : SystemBackdrop
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
     {
         base.OnTargetDisconnected(disconnectedTarget);
+        _target = null;
         if (_controller != null)
         {
             _controller.RemoveSystemBackdropTarget(disconnectedTarget);
