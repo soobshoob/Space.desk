@@ -39,6 +39,7 @@ public sealed partial class TopBarWindow : Window
     {
         InitializeComponent();
         _hwnd = PanelWindow.Setup(this, rounded: false);
+        PanelWindow.NoActivate(_hwnd);
         _appBar = new AppBar(_hwnd);
         _glass.TopBar = true;
         SystemBackdrop = _glass;

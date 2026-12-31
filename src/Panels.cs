@@ -14,6 +14,17 @@ namespace SpaceDesk;
 /// <summary>Общая настройка окон-панелей: без рамки, поверх остальных, не в Alt+Tab.</summary>
 internal static class PanelWindow
 {
+    /// <summary>
+    /// Окно не становится активным от щелчка: полоса и док остаются «поверх», а передним планом по-прежнему считается
+    /// программа, с которой человек работает. Иначе после щелчка по доку ввод уходил оболочке, и средства управления
+    /// компьютером видели на переднем плане её, а не программу.
+    /// </summary>
+    public static void NoActivate(IntPtr hwnd)
+    {
+        long ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(ex | 0x08000000 /* WS_EX_NOACTIVATE */));
+    }
+
     public static IntPtr Setup(Window window, bool rounded)
     {
         window.Title = "Space.desk";

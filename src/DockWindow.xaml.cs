@@ -69,6 +69,7 @@ public sealed partial class DockWindow : Window
         MonitorHandle = monitor;
         InitializeComponent();
         _hwnd = PanelWindow.Setup(this, rounded: false);
+        PanelWindow.NoActivate(_hwnd);
         _appBar = new AppBar(_hwnd);
         DownloadsButton.RightTapped += Files_RightTapped;
         BinButton.RightTapped += Bin_RightTapped;
@@ -402,6 +403,7 @@ public sealed partial class DockWindow : Window
         signature += "|files:" + files.Count + (files.Any(w => w.Hwnd == active) ? "*" : "");
         _items = items;
         _filesItem.Windows = files;
+        if (_dragCell != null) return; // значок тащат: не перестраиваем док у него под рукой
         if (signature == _signature && !force) return;
         _signature = signature;
 
@@ -432,7 +434,7 @@ public sealed partial class DockWindow : Window
             Content = image,
         };
         if (!running) ToolTipService.SetToolTip(button, item.Name);
-        button.Click += (_, _) => { App.Preview.HidePopup(); Activate(item); };
+        button.Click += (_, _) => { if (_dragCell != null || _dragDone) { _dragDone = false; return; } App.Preview.HidePopup(); Activate(item); }; // значок тащили — это не щелчок
         if (running)
         {
             // Курсор задержался над значком — показываем уменьшенные окна программы.
@@ -471,7 +473,102 @@ public sealed partial class DockWindow : Window
                 IsHitTestVisible = false,
             });
         }
+        cell.Tag = item;
+        if (item.Pinned && !Secondary) MakeMovable(cell, button, item);
         return cell;
+    }
+
+    // ---------- порядок закреплённых значков ----------
+    // Закреплённый значок можно перетащить на другое место среди закреплённых: остальные расступаются, порядок запоминается.
+
+    private const double Pitch = 54; // значок 48 и промежуток 6
+    private Grid? _dragCell;
+    private bool _dragDone;
+
+    private void MakeMovable(Grid cell, Button button, DockItem item)
+    {
+        POINT from = default;
+        bool pressed = false;
+        int index = 0, target = 0;
+        double Unit() => PanelWindow.ScaleOf(_hwnd) * Math.Clamp(App.Settings.DockZoom, 70, 150) / 100.0;
+
+        List<Grid> PinnedCells() => AppsPanel.Children.OfType<Grid>().Where(c => c.Tag is DockItem { Pinned: true }).ToList();
+
+        void Finish(bool keep)
+        {
+            pressed = false;
+            if (_dragCell != cell) return;
+            _dragCell = null;
+            _dragDone = true;
+            foreach (Grid other in PinnedCells()) other.RenderTransform = null;
+            Canvas.SetZIndex(cell, 0);
+            cell.Opacity = 1;
+            if (keep && target != index)
+            {
+                List<Grid> cells = PinnedCells();
+                var s = App.Settings;
+                PinnedApp? moved = s.Pinned.FirstOrDefault(p => p.Key == item.Key);
+                string? anchor = (cells[target].Tag as DockItem)?.Key; // на чьё место встаёт значок
+                if (moved != null && anchor != null)
+                {
+                    s.Pinned.Remove(moved);
+                    int at = s.Pinned.FindIndex(p => p.Key == anchor);
+                    s.Pinned.Insert(Math.Clamp(target > index ? at + 1 : at, 0, s.Pinned.Count), moved);
+                    s.Save();
+                    Log.Write("Док: значок " + item.Name + " переставлен на место " + (target + 1));
+                }
+            }
+            _signature = "";
+            RefreshApps(force: true);
+        }
+
+        button.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
+            pressed = true;
+            _dragDone = false;
+            GetCursorPos(out from);
+        }), true);
+        button.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            if (!pressed) return;
+            GetCursorPos(out POINT now);
+            double dx = (now.X - from.X) / Unit();
+            if (_dragCell == null)
+            {
+                if (Math.Abs(dx) < 9) return;
+                List<Grid> all = PinnedCells();
+                if (all.Count < 2) { pressed = false; return; }
+                _dragCell = cell;
+                index = target = all.IndexOf(cell);
+                App.Preview.HidePopup();
+                button.CapturePointer(e.Pointer);
+                Canvas.SetZIndex(cell, 10);
+                cell.Opacity = 0.85;
+            }
+            if (_dragCell != cell) return;
+            List<Grid> cells = PinnedCells();
+            double least = -index * Pitch, most = (cells.Count - 1 - index) * Pitch, shift = Math.Clamp(dx, least - 10, most + 10);
+            cell.RenderTransform = new TranslateTransform { X = shift };
+            target = Math.Clamp(index + (int)Math.Round(shift / Pitch), 0, cells.Count - 1);
+            // Соседи расступаются, освобождая место.
+            for (int i = 0; i < cells.Count; i++)
+            {
+                if (cells[i] == cell) continue;
+                double move = i > index && i <= target ? -Pitch : i < index && i >= target ? Pitch : 0;
+                cells[i].RenderTransform = move == 0 ? null : new TranslateTransform { X = move };
+            }
+        }), true);
+        button.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            bool dragging = _dragCell == cell;
+            pressed = false;
+            if (!dragging) return;
+            Finish(true);
+            button.ReleasePointerCapture(e.Pointer);
+        }), true);
+        // Кнопка сама отпускает захват раньше, чем приходит «отпущено»: место запоминаем и здесь.
+        button.PointerCaptureLost += (_, _) => { if (_dragCell == cell) Finish(true); };
     }
 
     private static void ForceQuit(DockItem item)
