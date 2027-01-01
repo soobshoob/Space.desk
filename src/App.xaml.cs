@@ -90,6 +90,10 @@ public partial class App : Application
             return;
         }
 
+        // Проверка обновлений с настоящим GitHub при сборке: Space.desk.exe --update-check файл-отчёта
+        int check = Array.IndexOf(cmd, "--update-check");
+        if (check >= 0 && check + 1 < cmd.Length) { Environment.Exit(Updater.SelfCheck(cmd[check + 1])); return; }
+
         // Пункт меню «Закрепить в «Пуске» Space.desk»: Space.desk.exe --pin "путь"
         int pin = Array.IndexOf(cmd, "--pin");
         if (pin >= 0)

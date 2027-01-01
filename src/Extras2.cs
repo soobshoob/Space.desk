@@ -13,6 +13,66 @@ using static SpaceDesk.Native;
 
 namespace SpaceDesk;
 
+/// <summary>
+/// Запросы в сеть, которые не ломаются, когда Windows не может узнать адрес сервера (сбой DNS у роутера, провайдера или VPN):
+/// тогда адрес спрашивается напрямую у открытой службы 1.1.1.1 — так же поступают браузеры. Туда уходит только имя сервера.
+/// </summary>
+internal static class Net
+{
+    private static readonly HttpClient Plain = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly Dictionary<string, (System.Net.IPAddress[] list, DateTime at)> Known = new();
+    private static DateTime _said;
+
+    public static HttpClient Client(int seconds) => new(new SocketsHttpHandler { ConnectCallback = ConnectAsync }) { Timeout = TimeSpan.FromSeconds(seconds) };
+
+    private static async System.Threading.Tasks.ValueTask<System.IO.Stream> ConnectAsync(SocketsHttpConnectionContext context, System.Threading.CancellationToken stop)
+    {
+        string host = context.DnsEndPoint.Host;
+        System.Net.IPAddress[] list = Array.Empty<System.Net.IPAddress>();
+        if (System.Net.IPAddress.TryParse(host, out System.Net.IPAddress? direct)) list = new[] { direct };
+        else
+        {
+            try
+            {
+                // Windows при сбое DNS может молчать дольше, чем ждёт сам запрос, поэтому ей даётся три секунды.
+                Task<System.Net.IPAddress[]> ask = System.Net.Dns.GetHostAddressesAsync(host, stop);
+                if (await Task.WhenAny(ask, Task.Delay(3000, stop)) == ask) list = await ask;
+            }
+            catch (System.Net.Sockets.SocketException) { }
+            if (list.Length == 0) list = await AskAsync(host, stop);
+        }
+        Exception? last = null;
+        foreach (System.Net.IPAddress address in list)
+        {
+            var socket = new System.Net.Sockets.Socket(address.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(new System.Net.IPEndPoint(address, context.DnsEndPoint.Port), stop);
+                return new System.Net.Sockets.NetworkStream(socket, true);
+            }
+            catch (Exception ex) { socket.Dispose(); last = ex; }
+        }
+        throw last ?? new System.Net.Sockets.SocketException(11001); // «узел не найден»
+    }
+
+    private static async Task<System.Net.IPAddress[]> AskAsync(string host, System.Threading.CancellationToken stop)
+    {
+        lock (Known) if (Known.TryGetValue(host, out var known) && (DateTime.Now - known.at).TotalMinutes < 30) return known.list;
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://1.1.1.1/dns-query?type=A&name=" + Uri.EscapeDataString(host));
+        request.Headers.Accept.ParseAdd("application/dns-json");
+        using HttpResponseMessage response = await Plain.SendAsync(request, stop);
+        using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(stop));
+        var list = new List<System.Net.IPAddress>();
+        if (doc.RootElement.TryGetProperty("Answer", out JsonElement answers))
+            foreach (JsonElement answer in answers.EnumerateArray())
+                if (answer.GetProperty("type").GetInt32() == 1 && System.Net.IPAddress.TryParse(answer.GetProperty("data").GetString(), out System.Net.IPAddress? address)) list.Add(address);
+        if (list.Count == 0) throw new System.Net.Sockets.SocketException(11001);
+        lock (Known) Known[host] = (list.ToArray(), DateTime.Now);
+        if ((DateTime.Now - _said).TotalMinutes > 30) { _said = DateTime.Now; Log.Write("Сеть: Windows не нашла адрес " + host + ", он получен от службы 1.1.1.1"); }
+        return list.ToArray();
+    }
+}
+
 /// <summary>Город, добавленный для погоды.</summary>
 public sealed class WeatherPoint
 {
@@ -38,7 +98,7 @@ internal sealed class Forecast
 /// </summary>
 internal static class Weather
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private static readonly HttpClient Http = Net.Client(12);
     private static readonly Dictionary<string, Forecast> Loaded = new();
     private static DateTime _retryAt = DateTime.MinValue;
     private static string _retryFor = "";
@@ -72,14 +132,69 @@ internal static class Weather
         if (Of(point) is { } fresh && (DateTime.Now - fresh.LoadedAt).TotalMinutes < 20) return;
         if (!Loading.Add(key)) return;
         try { Loaded[key] = await FetchAsync(key); Problem = ""; }
-        catch (Exception ex) { Problem = L.T("нет связи"); Log.Write("Погода: " + ex.Message); await Task.Delay(5000); }
+        catch (Exception ex) { Problem = L.T("нет связи"); Log.Write("Погода: " + ex.Message); Recall(key); await Task.Delay(5000); }
         finally { Loading.Remove(key); Version++; }
     }
 
-    private static async Task<Forecast> FetchAsync(string key) => Parse(await Http.GetStringAsync(
-        "https://api.open-meteo.com/v1/forecast?latitude=" + key.Replace(",", "&longitude=") +
-        "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code" +
-        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto"));
+    private static async Task<Forecast> FetchAsync(string key)
+    {
+        string json = await Http.GetStringAsync(
+            "https://api.open-meteo.com/v1/forecast?latitude=" + key.Replace(",", "&longitude=") +
+            "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto");
+        Forecast forecast = Parse(json);
+        Keep(key, json);
+        return forecast;
+    }
+
+    // Последний полученный прогноз хранится на диске: когда связи нет, показывается он с пометкой времени, а не пустое место.
+    private sealed class Kept { public DateTime At { get; set; } public string Json { get; set; } = ""; }
+    private static Dictionary<string, Kept>? _kept;
+    private static string KeptFile => System.IO.Path.Combine(Settings.Folder, "weather.json");
+
+    private static Dictionary<string, Kept> KeptAll()
+    {
+        if (_kept != null) return _kept;
+        try { _kept = JsonSerializer.Deserialize<Dictionary<string, Kept>>(System.IO.File.ReadAllText(KeptFile)); } catch { }
+        return _kept ??= new();
+    }
+
+    private static void Keep(string key, string json)
+    {
+        try
+        {
+            Dictionary<string, Kept> all = KeptAll();
+            lock (all)
+            {
+                all[key] = new Kept { At = DateTime.Now, Json = json };
+                foreach (string old in all.Where(p => (DateTime.Now - p.Value.At).TotalHours > 24).Select(p => p.Key).ToList()) all.Remove(old);
+                System.IO.File.WriteAllText(KeptFile, JsonSerializer.Serialize(all));
+            }
+        }
+        catch (Exception ex) { Log.Write("Погода, запись прогноза: " + ex.Message); }
+    }
+
+    /// <summary>Связи нет, а прогноза в памяти ещё нет: берётся сохранённый, если он не старше суток.</summary>
+    private static void Recall(string key)
+    {
+        if (Loaded.ContainsKey(key)) return;
+        try
+        {
+            Dictionary<string, Kept> all = KeptAll();
+            Kept? kept;
+            lock (all) all.TryGetValue(key, out kept);
+            if (kept == null || (DateTime.Now - kept.At).TotalHours > 24) return;
+            Forecast forecast = Parse(kept.Json);
+            forecast.LoadedAt = kept.At;
+            Loaded[key] = forecast;
+            Log.Write("Погода: связи нет, показан прогноз от " + kept.At.ToString("dd.MM HH:mm"));
+        }
+        catch (Exception ex) { Log.Write("Погода, сохранённый прогноз: " + ex.Message); }
+    }
+
+    /// <summary>Пометка для прогноза, который давно не обновлялся: «данные от 14:05».</summary>
+    public static string Stale(Forecast f) => (DateTime.Now - f.LoadedAt).TotalMinutes < 45 ? "" :
+        L.T("нет связи") + "  ·  " + L.T("данные от ") + f.LoadedAt.ToString(f.LoadedAt.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm");
 
     public static string Describe(int code) => code switch
     {
@@ -236,6 +351,7 @@ internal static class Weather
         {
             Problem = L.T("нет связи");
             Log.Write("Погода: " + ex.Message);
+            if (ShownPoint is { } shown) Recall(KeyOf(shown)); // место известно, а прогноз получить не удалось
         }
         finally { _busy = false; Version++; }
     }
@@ -368,6 +484,7 @@ internal sealed class WeatherPage
         if ((_point == null ? Weather.Current : Weather.Of(_point)) is { } f)
         {
             box.Children.Add(Now(f));
+            if (Weather.Stale(f) is { Length: > 0 } stale) box.Children.Add(Ui.Text(stale, 11.5, false, 0.55));
             box.Children.Add(Hours(f));
             box.Children.Add(Week(f));
         }

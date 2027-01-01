@@ -77,9 +77,11 @@ Opening the field always starts at **Home**: a grid of tiles (music, calendar, w
 
 **Song lyrics.** What is playing is read from Windows, so no Spotify sign-in is needed. The lyrics themselves come from the open lrclib.net database: the title and the artist of the song are sent there and nothing else. Settings → Bar → "Song lyrics" turns it off. "More colour" in the same place adds colour accents.
 
+**Weather** comes from the open Open-Meteo service. If Windows cannot find the address of that server (a DNS fault at the router, the provider or a VPN), the program asks the public resolver 1.1.1.1 for it, as browsers do: only the name of the weather server goes there. Without a connection the last forecast is shown with its time.
+
 ## Updates
 
-Once a day the program asks GitHub for the number of the latest version (`api.github.com`, the public page of this repository). It sends nothing about you or your files; GitHub sees your IP address, as any website does. When a new version is out, a notice appears at the top: **Update** downloads the installer into `%LOCALAPPDATA%\Space.desk-update`, checks its size and SHA-256 against what GitHub publishes, puts the Windows taskbar back, installs the version over the old one and opens the shell again. Settings, notes and the start-with-Windows choice stay as they were, and the installer is deleted afterwards. **Later** or a swipe hides the notice for a day; it never shows over full-screen programs.
+Once a day the program asks GitHub for the number of the latest version (a small file of the latest release on `github.com`, and `api.github.com` if that does not answer; both are public pages of this repository). It sends nothing about you or your files; GitHub sees your IP address, as any website does. When a new version is out, a notice appears at the top: **Update** downloads the installer into `%LOCALAPPDATA%\Space.desk-update`, checks its size and SHA-256 against what GitHub publishes, puts the Windows taskbar back, installs the version over the old one and opens the shell again. Settings, notes and the start-with-Windows choice stay as they were, and the installer is deleted afterwards. **Later** or a swipe hides the notice for a day; it never shows over full-screen programs.
 
 To turn the check off: Settings → System → "Tell me about updates". To check by hand: Settings → Help → "Check for updates", or type `update` in search. Only the installed copy updates itself; the portable copy opens the release page.
 

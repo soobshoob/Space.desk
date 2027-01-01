@@ -28,7 +28,11 @@ internal static class Updater
     private const string Page = "https://github.com/soobshoob/Space.desk/releases/latest";
     private const string FileName = "Space.desk-Setup.exe";
     private const long Limit = 400L << 20;
-    private static string Api = "https://api.github.com/repos/soobshoob/Space.desk/releases/latest";
+    private const string Api = "https://api.github.com/repos/soobshoob/Space.desk/releases/latest";
+    // То же самое маленьким файлом самого релиза: у этого адреса нет лимита запросов в час, у API он есть (60 на один IP-адрес, общий для всех программ).
+    private const string Note = "https://github.com/soobshoob/Space.desk/releases/latest/download/update.json";
+    /// <summary>Где спрашивать, по порядку. Проверочная сборка с SPACE_TEST обращается только к проверочному серверу.</summary>
+    private static string[] Places = { Note, Api };
     private static string From = "https://github.com/soobshoob/Space.desk/releases/download/";
     private static readonly TimeSpan Day = TimeSpan.FromDays(1);
 
@@ -124,29 +128,122 @@ internal static class Updater
         return client;
     }
 
-    /// <summary>null — GitHub ответил, но подходящего релиза нет (ещё не выпущен, нет суммы, чужой адрес). Ошибка сети — исключение.</summary>
-    private static async Task<Release?> LatestAsync()
+    /// <summary>Сервер ответил, но кодом ошибки HTTP.</summary>
+    internal sealed class Refused : Exception
+    {
+        public readonly int Code;
+        public Refused(int code) : base("HTTP " + code) { Code = code; }
+        /// <summary>GitHub просит подождать: исчерпан лимит запросов.</summary>
+        public bool Wait => Code is 403 or 429;
+    }
+
+    /// <summary>Один адрес. null — ответ получен, но подходящего релиза в нём нет (нет суммы, чужой адрес, не тот файл).</summary>
+    private static async Task<Release?> LatestAtAsync(string place)
     {
         using HttpClient client = Client(TimeSpan.FromSeconds(20));
-        using HttpResponseMessage response = await client.GetAsync(Api, HttpCompletionOption.ResponseHeadersRead);
-        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
-        response.EnsureSuccessStatusCode();
+        using HttpResponseMessage response = await client.GetAsync(place, HttpCompletionOption.ResponseHeadersRead);
+        if (!response.IsSuccessStatusCode) throw new Refused((int)response.StatusCode);
         if (response.Content.Headers.ContentLength > 4 << 20) return null;
         using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return Read(json.RootElement, From);
     }
 
+    /// <summary>
+    /// Адреса спрашиваются по очереди: сначала файл update.json последнего релиза, потом API. Если ответа не было совсем, тот же адрес
+    /// спрашивается ещё раз через секунду (сеть могла только что проснуться); при ответе с кодом ошибки сразу идём к следующему.
+    /// null — GitHub ответил, но подходящего релиза нет (ещё не выпущен, нет суммы, чужой адрес). Иначе исключение последнего адреса.
+    /// </summary>
+    private static async Task<Release?> LatestAsync()
+    {
+        Exception? why = null;
+        bool none = false;
+        foreach (string place in Places)
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    if (await LatestAtAsync(place) is { } release) return release;
+                    // В старых релизах файла нет, а в этом ответе нет нужного: спрашиваем следующий адрес.
+                    Log.Write("Обновление: в ответе нет подходящего релиза, " + place);
+                    none = true; why = null;
+                    break;
+                }
+                catch (Refused ex)
+                {
+                    // 404 на update.json не значит, что релиза нет. 404 от API значит: релизов ещё не было.
+                    Log.Write("Обновление: адрес ответил ошибкой, " + place + ", " + ex.Message);
+                    if (ex.Code == 404 && place != Note) { none = true; why = null; } else why = ex;
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Обновление: адрес не ответил, " + place + ", " + ex.Message + (attempt == 0 ? ", повтор" : ""));
+                    why = ex;
+                    if (attempt == 0) await Task.Delay(1200);
+                }
+            }
+        }
+        if (why != null) throw why;
+        return none ? null : throw new InvalidDataException("url");
+    }
+
+    /// <summary>
+    /// Проверка с настоящим GitHub для сборки на GitHub Actions: Space.desk.exe --update-check файл. Находит релиз, скачивает установщик,
+    /// сверяет размер и сумму и удаляет его, не запуская. Ответы 403 и 429 от API ошибкой не считаются: адрес сборочной машины общий.
+    /// </summary>
+    public static int SelfCheck(string report)
+    {
+        var lines = new List<string>();
+        int code = 0;
+        try
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "Space.desk-check-" + Environment.ProcessId);
+            async Task<int> RunAsync()
+            {
+                Release? api = null;
+                bool wait = false;
+                foreach (string place in Places)
+                {
+                    try
+                    {
+                        Release? r = await LatestAtAsync(place);
+                        lines.Add(place + " -> " + (r == null ? "no suitable release" : r.Version + ", " + r.Size + " bytes, sha256 " + r.Sha));
+                        if (place != Note) api = r;
+                    }
+                    catch (Refused ex) { lines.Add(place + " -> " + ex.Message); if (place != Note && ex.Wait) wait = true; }
+                }
+                Release? both = null;
+                try { both = await LatestAsync(); lines.Add("both -> " + (both == null ? "no suitable release" : both.Version)); }
+                catch (Refused ex) when (ex.Wait) { lines.Add("both -> " + ex.Message); }
+                if (wait) { lines.Add("the API asks to wait (shared address): not an error"); if (both == null) return 0; }
+                Release release = both ?? api ?? throw new InvalidDataException("no release found");
+                await LoadAsync(release, _ => { }, folder);
+                lines.Add("downloaded and checked: " + _ready!.Length + " bytes, the sum matches; not started");
+                _ready.Dispose();
+                _ready = null;
+                Directory.Delete(folder, true);
+                return 0;
+            }
+            code = Task.Run(RunAsync).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) { lines.Add("FAILED: " + ex.GetType().Name + " " + ex.Message); code = 1; }
+        try { File.WriteAllLines(report, lines); } catch { }
+        return code;
+    }
+
     /// <summary>Скачанный и проверенный установщик. Файл держим открытым: до запуска его никто не подменит и не удалит.</summary>
     private static FileStream? _ready;
 
-    private static async Task LoadAsync(Release release, Action<int> progress)
+    private static async Task LoadAsync(Release release, Action<int> progress, string? folder = null)
     {
         _ready?.Dispose();
         _ready = null;
-        string path = Path.Combine(Folder, FileName);
+        folder ??= Folder;
+        string path = Path.Combine(folder, FileName);
         try
         {
-            Directory.CreateDirectory(Folder);
+            Directory.CreateDirectory(folder);
             // Пока файл пишется или ждёт запуска, другая программа не сможет его изменить.
             using (var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read))
             {
@@ -177,7 +274,7 @@ internal static class Updater
         }
         catch
         {
-            try { File.Delete(path); Directory.Delete(Folder); } catch { }
+            try { File.Delete(path); Directory.Delete(folder); } catch { }
             throw;
         }
     }
@@ -212,7 +309,7 @@ internal static class Updater
     {
         _ui = DispatcherQueue.GetForCurrentThread();
 #if UPDATE_TEST
-        if (Environment.GetEnvironmentVariable("SPACE_TEST") is { Length: > 0 } test) { Api = test + "/latest"; From = test; Log.Write("Обновление: проверочный адрес " + test); }
+        if (Environment.GetEnvironmentVariable("SPACE_TEST") is { Length: > 0 } test) { Places = new[] { test + "/latest" }; From = test; Log.Write("Обновление: проверочный адрес " + test); }
 #endif
         // Установщик новой версии просит закрыться этим сигналом: оболочка сама возвращает панель задач и выходит.
         try
@@ -271,7 +368,12 @@ internal static class Updater
             s.UpdateNew = release != null && Newer(release.Version, Now) ? release.Version : "";
             s.Save();
             Log.Write("Обновление: проверка, " + (release == null ? "подходящего релиза нет" : "на GitHub версия " + release.Version));
-            if (s.UpdateNew.Length > 0) { if (asked || DateTime.Now > s.UpdateLater) Offer(); }
+            if (s.UpdateNew.Length > 0)
+            {
+                if (asked || DateTime.Now > s.UpdateLater) Offer();
+                // Сообщения об обновлениях выключены, плашки не будет: на ручную проверку всё равно отвечаем.
+                if (asked && !s.UpdateNotify) Say(L.T("Вышла версия ") + Short(s.UpdateNew), "", () => Launcher.Open(Page));
+            }
             else { _phase = Phase.None; if (asked) Say(L.T("У вас новейшая версия: ") + Short(Now)); }
         }
         catch (Exception ex)
@@ -279,7 +381,12 @@ internal static class Updater
             // Сети нет: молчим и повторяем через час.
             _retryAt = DateTime.Now.AddHours(1);
             Log.Write("Обновление: проверка не удалась, " + ex.Message);
-            if (asked) Say(L.T("Не удалось связаться с GitHub"));
+            // Автоматическая проверка молчит; на ручную отвечаем, в чём дело.
+            if (asked)
+            {
+                if (ex is Refused { Wait: true }) Say(L.T("GitHub просит подождать, слишком много запросов"));
+                else Say(L.T("Не удалось проверить обновления"), ex is TaskCanceledException ? L.T("сервер не ответил вовремя") : ex.Message);
+            }
         }
     }
 
