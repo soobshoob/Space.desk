@@ -16,6 +16,7 @@ public sealed class Settings
     [System.Text.Json.Serialization.JsonIgnore] public bool ToastsInField => ToastPlace == null ? IslandLook != "pill" : ToastPlace == "field";
     public bool AutostartTask { get; set; }            // автозапуск держится заданием планировщика (сразу после входа), а не записью в реестре
     public string ClipPlace { get; set; } = "field";   // где открывается буфер по Win + V: field — в центральном поле, cursor — окном у курсора
+    public bool DeskFrame { get; set; }                // рамка выделения на рабочем столе в цвет оболочки (меняет два системных цвета, пока оболочка работает)
     public bool WinVClip { get; set; } = true;         // Win + V открывает историю буфера оболочки, а не Windows
     public int NotifyVolume { get; set; } = 100;       // громкость звуков уведомлений, в процентах
     public int DockZoom { get; set; } = 100;          // размер дока, в процентах (70–150)

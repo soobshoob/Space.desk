@@ -566,6 +566,8 @@ internal static class L
         ["GitHub просит подождать, слишком много запросов"] = ("GitHub просить зачекати, забагато запитів", "GitHub asks to wait: too many requests"),
         ["Не удалось проверить обновления"] = ("Не вдалося перевірити оновлення", "Could not check for updates"),
         ["сервер не ответил вовремя"] = ("сервер не відповів вчасно", "the server did not answer in time"),
+        ["Рамка выделения в цвет оболочки"] = ("Рамка виділення в колір оболонки", "Selection frame in the shell's colour"),
+        ["Серая рамка вместо голубой, когда тянете мышью по рабочему столу. Тем же цветом Windows показывает выделенный текст и ссылки в некоторых старых программах. При выходе из оболочки цвета Windows возвращаются."] = ("Сіра рамка замість блакитної, коли тягнете мишею по робочому столу. Тим самим кольором Windows показує виділений текст і посилання в деяких старих програмах. Після виходу з оболонки кольори Windows повертаються.", "A grey frame instead of the blue one when you drag across the desktop. Windows uses the same colour for selected text and links in some older programs. When the shell quits, the Windows colours come back."),
         ["Открепить"] = ("Відкріпити", "Unpin"),
         ["Открепить от дока"] = ("Відкріпити від дока", "Unpin from dock"),
         ["Закрепить в доке"] = ("Закріпити в доку", "Pin to dock"),
