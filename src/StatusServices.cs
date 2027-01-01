@@ -523,6 +523,7 @@ internal static class Guard
             }
             App.LoadSettings();
             Taskbar.Restore();
+            DeskColors.Restore();
             Environment.Exit(0);
         });
     }

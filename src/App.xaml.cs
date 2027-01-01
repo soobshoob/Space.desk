@@ -86,6 +86,7 @@ public partial class App : Application
         {
             Taskbar.Restore();
             Sounds.Restore();
+            DeskColors.Restore();
             Exit();
             return;
         }
@@ -150,6 +151,7 @@ public partial class App : Application
         AppIcon.Apply();
         Sounds.Start();
         Updater.Start();
+        DeskColors.Apply();
         ClipHistory.Start();
         DeviceWatch.Start();
         Shelf.Start();
@@ -197,6 +199,7 @@ public partial class App : Application
         Dock?.ApplySettings();
         SyncDocks();
         if (Settings.HideTaskbar) Taskbar.Hide(); else Taskbar.Restore();
+        DeskColors.Apply();
     }
 
     /// <summary>Доки на остальных мониторах: нужны только в режиме «на всех мониторах».</summary>
@@ -296,6 +299,7 @@ public partial class App : Application
             System.Threading.Thread.Sleep(3000);
             Log.Write("Выход затянулся, процесс завершается принудительно");
             try { Taskbar.Restore(); } catch { }
+            DeskColors.Restore();
             Environment.Exit(0);
         }) { IsBackground = true }.Start();
         try
@@ -309,6 +313,7 @@ public partial class App : Application
             Dock?.Shutdown();
             foreach (DockWindow dock in ExtraDocks) dock.Shutdown();
             Taskbar.Restore();
+            DeskColors.Restore();
         }
         catch (Exception ex) { Log.Write("Ошибка при выходе: " + ex); }
         Current.Exit();

@@ -812,3 +812,54 @@ internal static class TrayOverflow
         }
     }
 }
+
+/// <summary>
+/// Рамка выделения на рабочем столе (когда тянут мышью по пустому месту) в цвет оболочки: нейтральная серая вместо голубой.
+/// Рамку рисует Проводник двумя системными цветами: границу цветом выделения, заливку цветом ссылок. Они меняются только на время
+/// работы оболочки и в реестр не пишутся: при выходе возвращаются значения Windows. Закруглить эту рамку Windows не даёт.
+/// </summary>
+internal static class DeskColors
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetSysColors(int count, int[] elements, uint[] colors);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetSysColor(int index);
+
+    private const int Highlight = 13, HotLight = 26;
+    // Достаточно тёмные, чтобы белый выделенный текст и ссылки в старых программах, которые берут эти же цвета, остались читаемыми.
+    private static readonly uint Edge = Rgb(118, 118, 128), Fill = Rgb(134, 134, 146);
+
+    private static uint Rgb(int r, int g, int b) => (uint)(r | (g << 8) | (b << 16));
+
+    private static bool Ours => GetSysColor(Highlight) == Edge && GetSysColor(HotLight) == Fill;
+
+    public static void Apply()
+    {
+        try
+        {
+            if (!App.Settings.DeskFrame) { Restore(); return; }
+            if (Ours || Microsoft.UI.Xaml.Application.Current == null) return;
+            if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast) return; // в контрастной теме цвета выбирает человек
+            SetSysColors(2, new[] { Highlight, HotLight }, new[] { Edge, Fill });
+            Log.Write("Рамка выделения: цвета оболочки включены");
+        }
+        catch (Exception ex) { Log.Write("Рамка выделения: " + ex.Message); }
+    }
+
+    /// <summary>Возвращает цвета Windows, если сейчас стоят наши.</summary>
+    public static void Restore()
+    {
+        try
+        {
+            if (!Ours) return;
+            SetSysColors(2, new[] { Highlight, HotLight }, new[] { Saved("Hilight", Rgb(0, 120, 215)), Saved("HotTrackingColor", Rgb(0, 102, 204)) });
+            Log.Write("Рамка выделения: возвращены цвета Windows");
+        }
+        catch (Exception ex) { Log.Write("Рамка выделения, возврат: " + ex.Message); }
+    }
+
+    private static uint Saved(string name, uint fallback)
+    {
+        using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Colors");
+        string[] parts = (key?.GetValue(name) as string ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 3 && int.TryParse(parts[0], out int r) && int.TryParse(parts[1], out int g) && int.TryParse(parts[2], out int b) ? Rgb(r, g, b) : fallback;
+    }
+}
